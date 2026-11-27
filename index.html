@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>ボドゲ管理 | My Board Games</title>
+  <meta name="theme-color" content="#526c43">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="ボドゲ管理">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link rel="stylesheet" href="style.css">
+  <script src="storage.js" defer></script>
+  <script src="vendor/fflate.min.js" defer></script>
+  <script src="zip-backup.js" defer></script>
+  <script src="app.js" defer></script>
+  <script src="pwa.js" defer></script>
+</head>
+<body>
+  <header>
+    <div><div class="brand">⚄ ボドゲ管理</div><span>MY BOARD GAME COLLECTION</span></div>
+    <button id="settings-open" class="header-settings" type="button" aria-label="設定・データ管理を開く">⚙</button>
+  </header>
+  <main>
+    <section id="home-screen" class="app-screen">
+      <div class="screen-heading"><div><p class="eyebrow">YOUR NEXT GAME NIGHT</p><h1>次は、何して遊ぶ？</h1><p>お気に入りのボードゲームを、ひとつの棚に。</p></div></div>
+    </section>
+    <section id="search-screen" class="app-screen" hidden>
+      <div class="screen-heading"><div><p class="eyebrow">FIND A GAME</p><h1>ゲームを検索</h1></div></div>
+      <div class="filters">
+        <label>ゲームを検索<input id="search" type="search" placeholder="ゲーム名・メモで検索"></label>
+        <label>所有状況<select id="filter"><option value="all">すべて</option><option value="owned">持っている</option><option value="wishlist">気になる</option></select></label>
+      </div>
+      <details id="search-details" class="search-details">
+        <summary>詳細検索</summary>
+        <div class="search-options">
+          <label>人数検索<select id="player-mode"><option value="supported">対応人数</option><option value="recommended">おすすめ人数</option></select></label>
+          <label>人数<select id="player-count"><option value="">指定なし</option></select></label>
+          <label>プレイ時間<select id="minutes-mode"><option value="">指定なし</option><option value="limit">上限を指定</option></select><input id="minutes-limit" type="number" min="1" max="10000" inputmode="numeric" placeholder="分" hidden></label>
+          <label>時間による分類<select id="minutes-category"><option value="all">すべて</option><option value="light">軽量級（30分未満）</option><option value="medium">中量級（30〜60分）</option><option value="heavy">重量級（60分超）</option></select><small class="search-time-hint">プレイ時間による区分です（ルールの複雑さではありません）。</small></label>
+          <fieldset class="search-genres"><legend>ジャンル（複数選択可）</legend><div id="search-genres" class="search-genre-options"></div></fieldset>
+          <label class="favorite-filter"><input id="favorites-only" type="checkbox">お気に入りだけ表示</label>
+          <button id="reset-search" class="secondary" type="button">検索条件をリセット</button>
+        </div>
+      </details>
+    </section>
+    <section id="register-screen" class="app-screen" hidden>
+      <div class="screen-heading"><div><p class="eyebrow">ADD TO YOUR SHELF</p><h1>ゲームを登録</h1></div></div>
+      <form id="game-form">
+        <label>ゲーム名 <span class="required">必須</span><input name="title" required maxlength="100" placeholder="例：カタン"></label>
+        <div class="pair"><label>最少人数<input name="minPlayers" type="number" min="1" max="100" value="2" required></label><label>最多人数<input name="maxPlayers" type="number" min="1" max="100" value="4" required></label></div>
+        <fieldset class="genre-field"><legend>ジャンル（任意・複数選択可）</legend><button id="genre-toggle" class="secondary genre-toggle" type="button" aria-expanded="false" aria-controls="genre-options">ジャンルを選択</button><p id="genre-selection" class="genre-selection" aria-live="polite">未選択</p><div id="genre-options" class="genre-options" hidden></div></fieldset>
+        <fieldset class="recommended-field"><legend>おすすめ人数（任意・複数選択可）</legend><div id="recommended-players" class="recommended-options" aria-describedby="recommended-hint"></div><p id="recommended-hint" class="recommended-hint" aria-live="polite"></p></fieldset>
+        <label>プレイ時間（分）<input name="minutes" type="number" min="1" max="10000" value="30" required></label>
+        <label>所有状況<select name="status"><option value="owned">持っている</option><option value="wishlist">気になる</option></select></label>
+        <label>メモ<textarea name="notes" rows="3" maxlength="1000" placeholder="遊んだ感想や、気になるポイント"></textarea></label>
+        <fieldset class="photo-field">
+          <legend>箱の写真（任意・1枚）</legend>
+          <div id="photo-preview" class="photo-preview"><span id="photo-placeholder" aria-hidden="true">⚄</span><img id="photo-preview-image" alt="選択した写真のプレビュー" hidden></div>
+          <label class="photo-picker">写真を選択・撮影<input id="photo-input" type="file" accept="image/jpeg,image/png,image/webp,image/heic,image/heif"></label>
+          <button id="photo-remove" class="secondary photo-remove" type="button" hidden>選択した写真を削除</button>
+          <p id="photo-status" class="photo-status" role="status">JPEG・PNG・WebPに対応。HEIC/HEIFはブラウザーが読み込める場合に変換します。</p>
+        </fieldset>
+        <button class="primary" type="submit">＋ コレクションに追加</button><p class="hint">データはこのブラウザーに保存されます。</p>
+      </form>
+    </section>
+    <section id="favorites-screen" class="app-screen" hidden>
+      <div class="screen-heading"><div><p class="eyebrow">YOUR FAVORITES</p><h1>お気に入り</h1></div></div>
+    </section>
+    <section id="detail-screen" class="app-screen" hidden>
+      <button id="detail-back" class="secondary back-button" type="button">‹ 戻る</button>
+      <div id="detail-content"></div>
+      <div class="detail-actions">
+        <button id="detail-favorite" class="secondary" type="button"></button>
+        <button id="detail-edit" class="secondary" type="button">編集</button>
+        <button id="detail-delete" class="danger-button" type="button">削除</button>
+      </div>
+    </section>
+    <section id="settings-screen" class="app-screen" hidden>
+      <div class="screen-heading"><div><p class="eyebrow">SETTINGS</p><h1>設定・データ管理</h1></div></div>
+      <button id="settings-back" class="secondary back-button" type="button">‹ 戻る</button>
+      <section class="settings-panel" aria-labelledby="backup-title">
+        <h2 id="backup-title">データのバックアップ</h2>
+        <button id="export-backup" type="button">JSONバックアップを書き出す</button>
+        <p class="backup-photo-notice">JSONには写真は含まれません。写真はこの端末のIndexedDBに保存され、JSONの復元でも削除されません。復元後はゲームIDと名前が一致する写真だけを表示し、一致しない写真は保持したまま非表示にします。別の端末へJSONを復元しても写真は移行されません。</p>
+        <p id="backup-message" role="status"></p>
+        <label>JSONバックアップから復元（現在のデータを置き換え。写真は別扱い）<input id="restore-backup" type="file" accept=".json,application/json"></label>
+        <p id="restore-message" role="status"></p>
+        <section class="zip-backup-panel" aria-labelledby="zip-backup-title">
+          <h3 id="zip-backup-title">写真を含むZIPバックアップ</h3>
+          <p>ゲーム・ジャンル・お気に入り・おすすめ人数・写真を1つのZIPに保存します。データは端末内で処理され、外部へ送信されません。</p>
+          <button id="export-zip" type="button">ZIPを作成する</button>
+          <button id="save-zip" type="button" hidden>ZIPを共有・保存する</button>
+          <p id="zip-export-message" role="status"></p>
+          <label>ZIPバックアップから復元（ゲーム・ジャンル・写真を置き換え）<input id="restore-zip" type="file" accept=".zip,application/zip"></label>
+          <p class="zip-restore-warning">ZIPに含まれない既存写真も削除されます。JSON復元とは異なり、この端末にだけ残っている写真も含めて置き換えます。</p>
+          <p id="zip-restore-message" role="status"></p>
+        </section>
+      </section>
+      <details class="genre-manager">
+        <summary>ジャンル管理</summary>
+        <p class="genre-help">独自のジャンルを追加できます。初期ジャンルの変更・削除と、使用中のジャンルの削除はできません。</p>
+        <form id="genre-add-form">
+          <label>新しいジャンル名（1〜50文字）<input id="genre-name" name="genreName" type="text" maxlength="50" required placeholder="例：交渉"></label>
+          <button class="primary" type="submit">ジャンルを追加</button>
+        </form>
+        <p id="genre-message" role="status"></p>
+        <div id="genre-list"></div>
+      </details>
+    </section>
+    <div id="results-area">
+      <div class="view-switch" role="group" aria-label="ゲームの表示形式">
+        <button id="view-list" class="view-switch-button" type="button" aria-pressed="false">一覧</button>
+        <button id="view-cards" class="view-switch-button" type="button" aria-pressed="true">カード</button>
+      </div>
+      <div class="section-heading"><h2 id="results-heading">マイコレクション</h2><span id="count" aria-live="polite"></span></div>
+      <div id="games" class="games"></div>
+      <p id="empty" class="empty" hidden></p>
+    </div>
+    <p id="message" role="status"></p>
+  </main>
+  <nav id="bottom-nav" class="bottom-nav" aria-label="メインナビゲーション">
+    <button id="nav-home" type="button" data-screen="home" aria-current="page"><span aria-hidden="true">⌂</span>ホーム</button>
+    <button id="nav-search" type="button" data-screen="search" aria-current="false"><span aria-hidden="true">⌕</span>検索</button>
+    <button id="nav-register" type="button" data-screen="register" aria-current="false"><span aria-hidden="true">＋</span>登録</button>
+    <button id="nav-favorites" type="button" data-screen="favorites" aria-current="false"><span aria-hidden="true">♡</span>お気に入り</button>
+  </nav>
+  <dialog id="edit-dialog" aria-labelledby="edit-title">
+    <form id="edit-form">
+      <h2 id="edit-title">ゲームを編集</h2>
+      <label>ゲーム名 <span class="required">必須</span><input name="title" required maxlength="100"></label>
+      <div class="pair"><label>最少人数<input name="minPlayers" type="number" min="1" max="100" required></label><label>最多人数<input name="maxPlayers" type="number" min="1" max="100" required></label></div>
+      <fieldset class="genre-field"><legend>ジャンル（任意・複数選択可）</legend><button id="edit-genre-toggle" class="secondary genre-toggle" type="button" aria-expanded="false" aria-controls="edit-genre-options">ジャンルを選択</button><p id="edit-genre-selection" class="genre-selection" aria-live="polite">未選択</p><div id="edit-genre-options" class="genre-options" hidden></div></fieldset><fieldset class="recommended-field"><legend>おすすめ人数（任意・複数選択可）</legend><div id="edit-recommended-players" class="recommended-options" aria-describedby="edit-recommended-hint"></div><p id="edit-recommended-hint" class="recommended-hint" aria-live="polite"></p></fieldset><label>プレイ時間（分）<input name="minutes" type="number" min="1" max="10000" required></label>
+      <label>所有状況<select name="status"><option value="owned">持っている</option><option value="wishlist">気になる</option></select></label>
+      <label>メモ<textarea name="notes" rows="3" maxlength="1000"></textarea></label>
+      <fieldset class="photo-field">
+        <legend>箱の写真（任意・1枚）</legend>
+        <div id="edit-photo-preview" class="photo-preview"><span id="edit-photo-placeholder" aria-hidden="true">⚄</span><img id="edit-photo-preview-image" alt="選択した写真のプレビュー" hidden></div>
+        <label class="photo-picker">写真を変更・撮影<input id="edit-photo-input" type="file" accept="image/jpeg,image/png,image/webp,image/heic,image/heif"></label>
+        <button id="edit-photo-remove" class="secondary photo-remove" type="button" hidden>登録済み写真を削除</button>
+        <p id="edit-photo-status" class="photo-status" role="status">JPEG・PNG・WebPに対応。HEIC/HEIFはブラウザーが読み込める場合に変換します。</p>
+      </fieldset>
+      <p id="edit-message" role="alert"></p>
+      <button class="primary" type="submit">保存</button>
+      <button id="edit-cancel" class="secondary" type="button">キャンセル</button>
+    </form>
+  </dialog>
+  <footer>いい時間は、いいゲームから。</footer>
+</body>
+</html>
