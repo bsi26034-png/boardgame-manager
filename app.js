@@ -1,5 +1,7 @@
 const storageKey = 'boardgame-manager-v1';
 const viewPreferenceKey = 'boardgame-manager-view';
+const APP_VERSION = '2026.12.03-diagnostic.1';
+const EXPECTED_SHELL_CACHE = 'boardgame-manager-shell-v2';
 const zipBackup = new BoardZipBackup(fflate);
 const form = document.querySelector('#game-form');
 const search = document.querySelector('#search');
@@ -41,6 +43,7 @@ let photoProcessing = false;
 let photoLoadNotice = '';
 let zipCleanupNotice = '';
 let preparedZip = null;
+let diagnosticRunning = false;
 
 function readViewPreference() {
   try {
@@ -116,6 +119,9 @@ function setBusy(value) {
   for (const id of ['#restore-zip', '#export-zip', '#save-zip']) {
     document.querySelector(id).disabled = loadFailed || busy;
   }
+  for (const id of ['#run-photo-diagnostics', '#inspect-zip', '#inspect-zip-button', '#copy-diagnostic-report']) {
+    document.querySelector(id).disabled = busy || diagnosticRunning;
+  }
   for (const button of list.querySelectorAll('button')) button.disabled = loadFailed || busy;
   setGenreControlsBusy();
 }
@@ -127,6 +133,233 @@ function setGenreControlsBusy() {
     control.disabled = loadFailed || busy || control.genreInUse === true;
   }
 }
+
+const diagnosticAppVersion = document.querySelector('#diagnostic-app-version');
+const diagnosticReport = document.querySelector('#diagnostic-report');
+const diagnosticMessage = document.querySelector('#diagnostic-message');
+diagnosticAppVersion.textContent = `アプリのコード版: ${APP_VERSION}`;
+
+function workerCacheVersion(worker) {
+  if (!worker || typeof globalThis.MessageChannel !== 'function') {
+    return Promise.resolve('取得できません');
+  }
+  return new Promise(resolve => {
+    const channel = new MessageChannel();
+    const timer = setTimeout(() => {
+      channel.port1.close();
+      resolve('応答なし');
+    }, 2000);
+    channel.port1.onmessage = event => {
+      clearTimeout(timer);
+      channel.port1.close();
+      resolve(event.data?.cacheName || '応答形式が不正');
+    };
+    try {
+      worker.postMessage({ type: 'BOARDGAME_GET_VERSION' }, [channel.port2]);
+    } catch {
+      clearTimeout(timer);
+      channel.port1.close();
+      resolve('照会に失敗');
+    }
+  });
+}
+
+async function serviceWorkerDiagnostic() {
+  const serviceWorker = globalThis.navigator?.serviceWorker;
+  let registration = null;
+  let registrationError = '';
+  try { registration = await serviceWorker?.getRegistration(); }
+  catch { registrationError = 'Service Worker登録情報を取得できません'; }
+  const controller = serviceWorker?.controller;
+  const active = registration?.active;
+  const waiting = registration?.waiting;
+  const navigatorInfo = globalThis.navigator;
+  let standalone = navigatorInfo?.standalone === true ? 'はい' : 'いいえ';
+  try {
+    if (typeof globalThis.matchMedia === 'function' &&
+        globalThis.matchMedia('(display-mode: standalone)').matches) standalone = 'はい';
+  } catch { standalone = '取得できません'; }
+  let cacheNames = [];
+  let cacheError = '';
+  try { cacheNames = await globalThis.caches?.keys() ?? []; }
+  catch { cacheError = 'Cache Storageを読み取れません'; }
+  const shellCaches = cacheNames.filter(name => name.startsWith('boardgame-manager-shell-'));
+  const controllerCache = await workerCacheVersion(controller);
+  const activeCache = await workerCacheVersion(active);
+  return [
+    `期待するシェルキャッシュ: ${EXPECTED_SHELL_CACHE}`,
+    `Service Worker controller: ${controller?.scriptURL || 'なし'}`,
+    `controllerの報告: ${controllerCache}`,
+    `active worker: ${active?.scriptURL || 'なし'}`,
+    `active workerの報告: ${activeCache}`,
+    `active workerの版一致: ${activeCache === EXPECTED_SHELL_CACHE ? 'はい' : 'いいえ（未登録・更新待ち・異なる版の可能性）'}`,
+    `waiting worker: ${waiting?.scriptURL || 'なし'}`,
+    `アプリ用Cache Storage: ${shellCaches.join(', ') || 'なし'}`,
+    `IndexedDB schema version: ${storage.db?.version ?? '取得できません'}`,
+    `実行環境: ${navigatorInfo?.userAgent || 'User-Agent取得不可'}`,
+    `ホーム画面アプリ表示: ${standalone} / Secure Context: ${globalThis.isSecureContext ? 'はい' : 'いいえ'}`,
+    registrationError,
+    cacheError
+  ].filter(Boolean);
+}
+
+function decodeDiagnosticImage(blob) {
+  return new Promise((resolve, reject) => {
+    let url;
+    try { url = URL.createObjectURL(blob); }
+    catch (error) { reject(error); return; }
+    let image;
+    try { image = new globalThis.Image(); }
+    catch (error) {
+      URL.revokeObjectURL(url);
+      reject(error);
+      return;
+    }
+    let settled = false;
+    const timer = setTimeout(() => finish(new Error('画像の読み込みがタイムアウトしました。')), 15000);
+    function finish(error) {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      URL.revokeObjectURL(url);
+      if (error) reject(error);
+      else resolve({ width: image.naturalWidth, height: image.naturalHeight });
+    }
+    image.onload = () => {
+      if (image.naturalWidth > 0 && image.naturalHeight > 0) finish();
+      else finish(new Error('画像サイズを取得できません。'));
+    };
+    image.onerror = () => finish(new Error('画像を読み込めないか、デコードできません。'));
+    image.src = url;
+  });
+}
+
+function appendDiagnosticSection(lines) {
+  const section = lines.join('\n');
+  diagnosticReport.value = diagnosticReport.value ? `${diagnosticReport.value}\n\n${section}` : section;
+}
+
+document.querySelector('#run-photo-diagnostics').addEventListener('click', async () => {
+  if (busy || diagnosticRunning) return;
+  diagnosticRunning = true;
+  setBusy(busy);
+  diagnosticReport.value = '';
+  diagnosticMessage.textContent = 'IndexedDBの写真と表示を読み取り専用で確認しています…';
+  try {
+    const { games: savedGames, images } = await storage.diagnosticSnapshot();
+    const lines = [
+      `ボドゲ管理 診断 / アプリコード版 ${APP_VERSION}`,
+      `診断日時: ${new Date().toISOString()}`,
+      '確認方法: IndexedDBは読み取り専用。診断情報は外部送信していません。',
+      `ゲーム件数: ${savedGames.length}`,
+      `imagesストア保存件数: ${images.length}`,
+      ...(await serviceWorkerDiagnostic())
+    ];
+    for (let index = 0; index < images.length; index++) {
+      const record = images[index];
+      const game = savedGames.find(item => item.id === record?.gameId);
+      const blob = record?.blob;
+      const idMatches = !!game;
+      const nameMatches = !!game && record.gameTitle === game.title;
+      let decoding = '未確認';
+      let dimensions = '';
+      if (!(blob instanceof Blob)) {
+        decoding = '失敗: Blobではありません';
+      } else if (blob.size > 25 * 1024 * 1024) {
+        decoding = '未実施: 診断時の安全上限25MBを超えています';
+      } else {
+        try {
+          const result = await decodeDiagnosticImage(blob);
+          decoding = '成功';
+          dimensions = ` / ${result.width}x${result.height}px`;
+        } catch (error) {
+          decoding = `失敗: ${error.message}`;
+        }
+      }
+      lines.push(
+        `写真${index + 1}: gameId=${record?.gameId ?? '(なし)'}`,
+        `  保存名=${record?.gameTitle ?? '(なし)'} / ゲーム名=${game?.title ?? '(ID該当なし)'}`,
+        `  ID一致=${idMatches ? 'はい' : 'いいえ'} / 名前一致=${nameMatches ? 'はい' : 'いいえ'}`,
+        `  MIME=${blob?.type ?? '(Blobなし)'} / サイズ=${blob?.size ?? '(不明)'} bytes`,
+        `  URL生成・画像読み込み・デコード=${decoding}${dimensions}`
+      );
+    }
+    appendDiagnosticSection(lines);
+    diagnosticMessage.textContent = '保存写真の確認が完了しました。結果はこの端末内だけに表示しています。';
+  } catch (error) {
+    appendDiagnosticSection([
+      `ボドゲ管理 診断 / アプリコード版 ${APP_VERSION}`,
+      `IndexedDB診断に失敗: ${error.message || '読み取りエラー'}`
+    ]);
+    diagnosticMessage.textContent = '診断に失敗しました。既存データは変更していません。';
+  } finally {
+    diagnosticRunning = false;
+    setBusy(busy);
+  }
+});
+
+document.querySelector('#inspect-zip-button').addEventListener('click', async () => {
+  if (busy || diagnosticRunning) return;
+  const fileInput = document.querySelector('#inspect-zip');
+  const file = fileInput.files?.[0];
+  if (!file) {
+    diagnosticMessage.textContent = '検査するZIPファイルを選択してください。';
+    return;
+  }
+  diagnosticRunning = true;
+  setBusy(busy);
+  diagnosticMessage.textContent = 'ZIPを展開・検証しています。既存データは変更しません…';
+  try {
+    const inspected = await zipBackup.inspect(file);
+    const lines = [
+      `ZIP検査: ${file.name} / ${file.size} bytes`,
+      '処理方法: 復元・IndexedDBへの書き込みなし。ZIPと画像を端末内で検証しました。',
+      `ゲーム件数: ${inspected.data.games.length}`,
+      `ジャンル件数: ${inspected.data.genres.length}`,
+      `写真件数: ${inspected.manifest.photos.length}`
+    ];
+    for (const [index, photo] of inspected.manifest.photos.entries()) {
+      lines.push(
+        `ZIP写真${index + 1}: ゲーム名=${photo.gameTitle} / gameId=${photo.gameId}`,
+        `  ファイル=${photo.fileName} / MIME=${photo.mimeType} / サイズ=${photo.size} bytes`
+      );
+    }
+    appendDiagnosticSection(lines);
+    diagnosticMessage.textContent = 'ZIP検査が完了しました。復元や保存データの変更は行っていません。';
+  } catch (error) {
+    appendDiagnosticSection([`ZIP検査失敗: ${error.message || 'ZIPを読み取れませんでした'}`]);
+    diagnosticMessage.textContent = 'ZIP検査に失敗しました。保存データは変更していません。';
+  } finally {
+    fileInput.value = '';
+    diagnosticRunning = false;
+    setBusy(busy);
+  }
+});
+
+document.querySelector('#copy-diagnostic-report').addEventListener('click', async () => {
+  if (!diagnosticReport.value) {
+    diagnosticMessage.textContent = 'コピーする診断結果がありません。';
+    return;
+  }
+  try {
+    const clipboard = globalThis.navigator?.clipboard;
+    if (!clipboard?.writeText) throw new Error('Clipboard API is unavailable');
+    await clipboard.writeText(diagnosticReport.value);
+    diagnosticMessage.textContent = '診断結果をクリップボードにコピーしました。外部送信はしていません。';
+  } catch {
+    diagnosticReport.focus();
+    diagnosticReport.select();
+    try {
+      if (document.execCommand('copy')) {
+        diagnosticMessage.textContent = '診断結果をクリップボードにコピーしました。外部送信はしていません。';
+      } else {
+        diagnosticMessage.textContent = 'コピーできませんでした。結果欄を長押しして手動でコピーしてください。';
+      }
+    } catch {
+      diagnosticMessage.textContent = 'コピーできませんでした。結果欄を長押しして手動でコピーしてください。';
+    }
+  }
+});
 
 async function save(nextGames, nextGenres, expectedGenres) {
   if (loadFailed) {

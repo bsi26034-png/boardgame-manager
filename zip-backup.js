@@ -578,6 +578,14 @@
         fflate: this.fflate
       });
     }
+    async inspect(file, options = {}) {
+      const entries = await inspectZip(file);
+      return scanZip(file, entries, {
+        ...options,
+        stageImage: async () => {},
+        fflate: this.fflate
+      });
+    }
   }
 
   const api = { BoardZipBackup, LIMITS, FORMAT, VERSION, inspectZip, validateImageBlob };

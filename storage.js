@@ -170,6 +170,17 @@ globalThis.BoardStorage = class BoardStorage {
     });
     return images;
   }
+  async diagnosticSnapshot() {
+    let games;
+    let images;
+    await this.transaction(['games', 'images'], 'readonly', tx => {
+      const gamesRequest = tx.objectStore('games').getAll();
+      gamesRequest.onsuccess = () => { games = gamesRequest.result; };
+      const imagesRequest = tx.objectStore('images').getAll();
+      imagesRequest.onsuccess = () => { images = imagesRequest.result; };
+    });
+    return { games, images };
+  }
   async zipSnapshot() {
     let games;
     let genres;

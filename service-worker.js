@@ -1,6 +1,6 @@
 const CACHE_PREFIX = 'boardgame-manager-shell-';
 // Bump the suffix when a shell file changes; waiting updates leave open pages untouched.
-const CACHE_NAME = `${CACHE_PREFIX}v1`;
+const CACHE_NAME = `${CACHE_PREFIX}v2`;
 const SHELL_FILES = [
   './',
   'index.html',
@@ -36,6 +36,11 @@ self.addEventListener('activate', event => {
       .map(name => caches.delete(name)));
     await self.clients.claim();
   })());
+});
+
+self.addEventListener('message', event => {
+  if (event.data?.type !== 'BOARDGAME_GET_VERSION') return;
+  event.ports?.[0]?.postMessage({ cacheName: CACHE_NAME });
 });
 
 self.addEventListener('fetch', event => {

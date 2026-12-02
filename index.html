@@ -98,6 +98,18 @@
           <p id="zip-restore-message" role="status"></p>
         </section>
       </section>
+      <section class="settings-panel photo-diagnostics" aria-labelledby="photo-diagnostics-title">
+        <h2 id="photo-diagnostics-title">写真・公開版の診断</h2>
+        <p>診断はこの端末内で行い、ゲーム・写真の保存内容は変更しません。結果を共有する場合は、ゲーム名などの情報を含む点にご注意ください。</p>
+        <p id="diagnostic-app-version" role="status">アプリのコード版を確認しています…</p>
+        <button id="run-photo-diagnostics" type="button">保存中の写真を診断</button>
+        <label>復元せずに検査するZIPファイル<input id="inspect-zip" type="file" accept=".zip,application/zip"></label>
+        <button id="inspect-zip-button" type="button">ZIPを検査</button>
+        <p id="diagnostic-message" role="status"></p>
+        <label for="diagnostic-report">診断結果（端末内のみ）</label>
+        <textarea id="diagnostic-report" class="diagnostic-report" rows="12" readonly></textarea>
+        <button id="copy-diagnostic-report" type="button">診断結果をコピー</button>
+      </section>
       <details class="genre-manager">
         <summary>ジャンル管理</summary>
         <p class="genre-help">独自のジャンルを追加できます。初期ジャンルの変更・削除と、使用中のジャンルの削除はできません。</p>
