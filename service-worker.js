@@ -1,17 +1,22 @@
 const CACHE_PREFIX = 'boardgame-manager-shell-';
 // Bump the suffix when a shell file changes; waiting updates leave open pages untouched.
-const CACHE_NAME = `${CACHE_PREFIX}v2`;
+const CACHE_NAME = `${CACHE_PREFIX}v9`;
 const SHELL_FILES = [
   './',
   'index.html',
   'manifest.webmanifest',
   'style.css',
   'app.js',
+  'catalog.js',
   'pwa.js',
   'storage.js',
   'zip-backup.js',
+  'public-export.js',
   'service-worker.js',
   'vendor/fflate.min.js',
+  'vendor/qrcode-generator.js',
+  'vendor/fflate-LICENSE.txt',
+  'vendor/qrcode-generator-LICENSE.txt',
   'icons/apple-touch-icon.png',
   'icons/icon-192.png',
   'icons/icon-512.png'
@@ -51,6 +56,9 @@ self.addEventListener('fetch', event => {
   if (requestUrl.origin !== self.location.origin) return;
 
   if (request.mode === 'navigate') {
+    const appPath = new URL('./', self.registration.scope).pathname;
+    if (requestUrl.pathname !== appPath &&
+        requestUrl.pathname !== new URL(INDEX_URL).pathname) return;
     event.respondWith((async () => {
       const cache = await caches.open(CACHE_NAME);
       return await cache.match(INDEX_URL) || fetch(request);

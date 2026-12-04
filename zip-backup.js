@@ -1,6 +1,6 @@
 (function (root) {
   const FORMAT = 'boardgame-manager-zip-backup';
-  const VERSION = 1;
+  const VERSION = 2;
   const MiB = 1024 * 1024;
   const LIMITS = Object.freeze({
     zip: 200 * MiB,
@@ -59,7 +59,7 @@
       /^images\/[0-9]{6}\.(jpg|webp)$/.test(name);
   }
   function validateManifest(manifest, entries) {
-    if (!manifest || manifest.format !== FORMAT || manifest.version !== VERSION ||
+    if (!manifest || manifest.format !== FORMAT || ![1, VERSION].includes(manifest.version) ||
         typeof manifest.createdAt !== 'string' || !Number.isFinite(Date.parse(manifest.createdAt)) ||
         !manifest.counts || !Array.isArray(manifest.photos) || !manifest.gamesFile) {
       fail('ZIPの形式またはバージョンが対応していません。');
@@ -455,6 +455,9 @@
         fail('写真の対応先ゲームが存在しないか、ゲーム名が一致しません。');
       }
     }
+    if (typeof options.validateData === 'function') {
+      await options.validateData(data, manifest);
+    }
     return { data, manifest, entries: entries.length };
   }
 
@@ -470,11 +473,40 @@
         fail('保存データの件数がZIPバックアップの上限を超えています。');
       }
       const gamesById = new Map();
-      for (const game of games) {
+      const archiveGames = games.map(game => ({
+        ...game,
+        gameType: game?.gameType === undefined ? 'base' : game.gameType
+      }));
+      for (const game of archiveGames) {
         if (!game || typeof game.id !== 'string' || !game.id || gamesById.has(game.id)) {
           fail('ゲームIDが空または重複しています。');
         }
+        if (!['base', 'expansion'].includes(game.gameType)) fail('ゲーム種類が不正です。');
         gamesById.set(game.id, game);
+      }
+      for (const game of archiveGames) {
+        if (game.gameType === 'base') {
+          if ('baseGameId' in game || ['inheritPlayers', 'inheritRecommendedPlayers', 'inheritMinutes', 'inheritGenres']
+            .some(key => key in game)) fail('基本ゲームに拡張用の紐づけ情報が含まれています。');
+          continue;
+        }
+        const base = gamesById.get(game.baseGameId);
+        if (typeof game.baseGameId !== 'string' || game.baseGameId === game.id ||
+            !['inheritPlayers', 'inheritRecommendedPlayers', 'inheritMinutes', 'inheritGenres']
+              .every(key => typeof game[key] === 'boolean') ||
+            !base || base.gameType !== 'base' ||
+            (game.inheritPlayers && (game.minPlayers !== base.minPlayers || game.maxPlayers !== base.maxPlayers)) ||
+            (game.inheritRecommendedPlayers &&
+              JSON.stringify([...(game.recommendedPlayers ?? [])].sort()) !==
+              JSON.stringify([...(base.recommendedPlayers ?? [])].sort())) ||
+            (game.inheritMinutes && game.minutes !== base.minutes) ||
+            (game.inheritGenres &&
+              JSON.stringify([...(game.genreIds ?? [])].sort()) !==
+              JSON.stringify([...(base.genreIds ?? [])].sort())) ||
+            (game.recommendedPlayers ?? []).some(value =>
+              value < game.minPlayers || value > game.maxPlayers)) {
+          fail(`拡張「${game.title}」の紐づけ先または引き継ぎ情報が不正です。`);
+        }
       }
       if (images.length > games.length) fail('1ゲームに複数の写真が保存されています。');
       const photos = [];
@@ -502,7 +534,7 @@
           ...(hash ? { sha256: hash } : {})
         });
       }
-      const gamesBytes = jsonBytes({ games, genres }, LIMITS.gamesJson, 'games.jsonが16MBを超えています。');
+      const gamesBytes = jsonBytes({ games: archiveGames, genres }, LIMITS.gamesJson, 'games.jsonが16MBを超えています。');
       const gamesHash = await digestHex(gamesBytes);
       const manifest = {
         format: FORMAT,
@@ -589,6 +621,7 @@
   }
 
   const api = { BoardZipBackup, LIMITS, FORMAT, VERSION, inspectZip, validateImageBlob };
+  BoardZipBackup.validateImageBlob = validateImageBlob;
   root.BoardZipBackup = BoardZipBackup;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(globalThis);

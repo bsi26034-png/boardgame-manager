@@ -11,9 +11,12 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
   <link rel="stylesheet" href="style.css">
+  <script src="catalog.js" defer></script>
   <script src="storage.js" defer></script>
   <script src="vendor/fflate.min.js" defer></script>
+  <script src="vendor/qrcode-generator.js" defer></script>
   <script src="zip-backup.js" defer></script>
+  <script src="public-export.js" defer></script>
   <script src="app.js" defer></script>
   <script src="pwa.js" defer></script>
 </head>
@@ -41,6 +44,7 @@
           <label>時間による分類<select id="minutes-category"><option value="all">すべて</option><option value="light">軽量級（30分未満）</option><option value="medium">中量級（30〜60分）</option><option value="heavy">重量級（60分超）</option></select><small class="search-time-hint">プレイ時間による区分です（ルールの複雑さではありません）。</small></label>
           <fieldset class="search-genres"><legend>ジャンル（複数選択可）</legend><div id="search-genres" class="search-genre-options"></div></fieldset>
           <label class="favorite-filter"><input id="favorites-only" type="checkbox">お気に入りだけ表示</label>
+          <label class="expansion-filter"><input id="search-include-expansions" type="checkbox" checked>拡張セットも検索対象にする</label>
           <button id="reset-search" class="secondary" type="button">検索条件をリセット</button>
         </div>
       </details>
@@ -49,6 +53,19 @@
       <div class="screen-heading"><div><p class="eyebrow">ADD TO YOUR SHELF</p><h1>ゲームを登録</h1></div></div>
       <form id="game-form">
         <label>ゲーム名 <span class="required">必須</span><input name="title" required maxlength="100" placeholder="例：カタン"></label>
+        <label>ゲームの種類<select name="gameType" id="game-type"><option value="base">基本ゲーム</option><option value="expansion">拡張セット</option></select></label>
+        <fieldset id="expansion-registration-fields" class="expansion-fields" hidden>
+          <label>紐づけ先の基本ゲーム<select name="baseGameId" id="base-game-id" required></select></label>
+          <p id="expansion-registration-hint" class="hint">拡張セットは、先に登録した基本ゲームに紐づけてください。</p>
+          <fieldset class="inheritance-options">
+            <legend>基本ゲームから引き継ぐ項目</legend>
+            <label><input name="inheritPlayers" type="checkbox" checked>対応人数を引き継ぐ</label>
+            <label><input name="inheritRecommendedPlayers" type="checkbox" checked>おすすめ人数を引き継ぐ</label>
+            <label><input name="inheritMinutes" type="checkbox" checked>プレイ時間を引き継ぐ</label>
+            <label><input name="inheritGenres" type="checkbox" checked>ジャンルを引き継ぐ</label>
+          </fieldset>
+          <p class="hint">個別設定するプレイ時間は、基本ゲームと拡張を使用した合計時間です。</p>
+        </fieldset>
         <div class="pair"><label>最少人数<input name="minPlayers" type="number" min="1" max="100" value="2" required></label><label>最多人数<input name="maxPlayers" type="number" min="1" max="100" value="4" required></label></div>
         <fieldset class="genre-field"><legend>ジャンル（任意・複数選択可）</legend><button id="genre-toggle" class="secondary genre-toggle" type="button" aria-expanded="false" aria-controls="genre-options">ジャンルを選択</button><p id="genre-selection" class="genre-selection" aria-live="polite">未選択</p><div id="genre-options" class="genre-options" hidden></div></fieldset>
         <fieldset class="recommended-field"><legend>おすすめ人数（任意・複数選択可）</legend><div id="recommended-players" class="recommended-options" aria-describedby="recommended-hint"></div><p id="recommended-hint" class="recommended-hint" aria-live="polite"></p></fieldset>
@@ -80,6 +97,98 @@
     <section id="settings-screen" class="app-screen" hidden>
       <div class="screen-heading"><div><p class="eyebrow">SETTINGS</p><h1>設定・データ管理</h1></div></div>
       <button id="settings-back" class="secondary back-button" type="button">‹ 戻る</button>
+      <section class="settings-panel guide-review-panel" aria-labelledby="guide-review-title">
+        <h2 id="guide-review-title">初回利用ガイド</h2>
+        <p>アプリの基本を4ページで確認できます。あとからいつでも見直せます。</p>
+        <button id="review-guide" type="button">ガイドを見直す</button>
+      </section>
+      <details class="settings-panel guide-disclosure" id="install-guide">
+        <summary>インストール方法</summary>
+        <p>最初にインターネットへ接続した状態でアプリを開き、画面が表示されたあと少し待ってキャッシュを完了してください。初回の読み込みとキャッシュが済むと、オフラインでも利用できます。</p>
+        <div class="guide-platform-switch" role="tablist" aria-label="端末を選択">
+          <button id="platform-iphone" type="button" role="tab" aria-selected="true" aria-controls="iphone-instructions">iPhone</button>
+          <button id="platform-android" type="button" role="tab" aria-selected="false" aria-controls="android-instructions">Android</button>
+        </div>
+        <section id="iphone-instructions" role="tabpanel" aria-labelledby="platform-iphone">
+          <h3>iPhone（Safari）</h3>
+          <ol>
+            <li>Safariでボドゲ管理アプリを開きます。</li>
+            <li>画面下（または上）の共有ボタンをタップします。</li>
+            <li>メニューから「ホーム画面に追加」を選び、「追加」をタップします。</li>
+          </ol>
+        </section>
+        <section id="android-instructions" role="tabpanel" aria-labelledby="platform-android" hidden>
+          <h3>Android（Chrome）</h3>
+          <ol>
+            <li>Chromeでボドゲ管理アプリを開きます。</li>
+            <li>右上のメニュー（︙）をタップします。</li>
+            <li>「アプリをインストール」または「ホーム画面に追加」を選び、画面の案内に従います。</li>
+          </ol>
+        </section>
+        <p class="guide-version-note">OSやブラウザーのバージョンにより、ボタン名・メニューの位置・表示内容が異なる場合があります。</p>
+      </details>
+      <details class="settings-panel guide-disclosure" id="usage-guide">
+        <summary>使い方ガイド</summary>
+        <div class="guide-copy">
+          <h3>ゲームの登録・編集・削除</h3>
+            <p>画面下の「登録」から基本ゲームまたは拡張セットを追加できます。拡張セットは先に基本ゲームを登録し、紐づけ先を選びます。基本ゲームの詳細からも拡張を登録できます。基本ゲームの編集は引き継ぎ設定の拡張にも反映されます。カードの「編集」から内容を変更でき、「削除」から確認のうえ削除できます。拡張が紐づく基本ゲームは、拡張の紐づけを変更するまで削除・種類変更できません。</p>
+          <h3>検索と時間の分類</h3>
+          <p>「検索」ではゲーム名・メモ、所有状況、対応人数またはおすすめ人数、プレイ時間の上限、ジャンル、お気に入りを組み合わせて絞り込めます。「拡張セットも検索対象にする」をオンにすると基本ゲームとは別の検索結果として表示され、必要な基本ゲーム名も確認できます。人数・時間・ジャンルは引き継ぎ後の値で検索し、複数のジャンルは選んだうちのいずれかに一致するゲームを表示します。</p>
+          <p>時間分類は本アプリ独自の目安です。軽量級は30分未満、中量級は30〜60分、重量級は60分超です。ルールの複雑さを示す分類ではありません。</p>
+          <h3>お気に入り・写真・表示切替</h3>
+          <p>カードのハートでお気に入りを切り替えられます。ゲーム登録・編集時に箱の写真を追加できます。一覧画面上部の「一覧」「カード」で表示形式を切り替えます。</p>
+          <h3>JSONとZIPバックアップ</h3>
+          <p>JSONバックアップは基本ゲーム・拡張セットの情報や紐づけを保存しますが、写真は含みません。ZIPバックアップはゲーム情報と写真をまとめて保存します。ZIPから復元すると、現在のゲーム情報と写真を置き換えます。ZIPに含まれない既存写真も削除されるため、復元前に内容を確認してください。</p>
+        </div>
+      </details>
+      <details class="settings-panel guide-disclosure" id="privacy-guide">
+        <summary>プライバシーについて</summary>
+        <div class="guide-copy">
+          <p>ゲーム情報と写真は、この端末のブラウザー内にあるIndexedDBへ保存されます。アプリの通常利用で、これらの情報を外部サーバーへ自動送信することはありません。アカウント登録・ログインは不要で、端末間の自動同期も行いません。</p>
+          <p>設定から閲覧用データを書き出す場合は、ゲーム名・人数・時間・ジャンル・拡張情報・写真・所有状況・お気に入り・自由メモが公開用ZIPに含まれます。ZIPの作成だけでは公開されませんが、公開先へアップロードすると第三者が閲覧・保存でき、公開先から削除しても保存済みのコピーは回収できません。</p>
+          <p>ブラウザーのデータ消去、ブラウザーの変更、端末の故障・紛失などで保存データが失われる可能性があります。定期的に写真を含むZIPバックアップを作成し、安全な場所に保管してください。</p>
+          <p>アプリ本体はGitHub Pagesから配信されています。バックアップをメールやクラウドストレージへ利用者自身が保存・共有した場合は、そのサービスにもバックアップデータが保存される可能性があります。共有先や保管先のプライバシー設定をご確認ください。</p>
+        </div>
+      </details>
+      <details class="settings-panel guide-disclosure" id="app-information">
+        <summary>アプリ情報</summary>
+        <div class="app-info-brand">
+          <img src="icons/icon-192.png" width="72" height="72" alt="ボドゲ管理アプリアイコン">
+          <div>
+            <h3 id="app-info-name"></h3>
+            <p>バージョン <strong id="app-info-version"></strong></p>
+          </div>
+        </div>
+        <h3>更新履歴</h3>
+        <ul class="app-info-history">
+          <li><strong id="app-info-release-version"></strong> 基本ゲームと拡張セットの紐づけ・検索・バックアップに対応</li>
+          <li><strong>1.1.0</strong> アプリ共有・QRコード・初心者向けガイド・プライバシー説明を追加</li>
+          <li><strong>1.0.0</strong> 初回公開。ゲーム登録・編集・削除、検索・絞り込み、お気に入り、写真、JSON／ZIPバックアップ、オフライン利用に対応</li>
+        </ul>
+        <h3>ソースコード</h3>
+        <p><a id="app-source-link" href="#" target="_blank" rel="noopener noreferrer">GitHubでソースコードを見る</a></p>
+        <h3>実行時ライブラリとライセンス</h3>
+        <ul class="app-info-licenses">
+          <li>fflate 0.8.3 — ZIPバックアップ処理（MIT） <a href="vendor/fflate-LICENSE.txt">ライセンス</a></li>
+          <li>qrcode-generator 2.0.4 — QRコード生成（MIT） <a href="vendor/qrcode-generator-LICENSE.txt">ライセンス</a></li>
+        </ul>
+      </details>
+      <section class="settings-panel app-share-panel" aria-labelledby="app-share-title">
+        <h2 id="app-share-title">アプリを共有</h2>
+        <h3 id="app-share-name" class="app-share-name">ボドゲ管理</h3>
+        <p class="app-share-intro">お気に入りのボードゲームを、ひとつの棚に。ゲームのコレクションを手軽に管理できるアプリです。</p>
+        <div class="app-share-actions">
+          <button id="app-share-button" type="button">アプリを共有する</button>
+          <button id="copy-app-url" type="button">公開URLをコピー</button>
+        </div>
+        <p id="app-share-message" role="status" aria-live="polite"></p>
+        <label for="app-share-url">公開URL</label>
+        <input id="app-share-url" type="url" readonly value="https://bsi26034-png.github.io/boardgame-manager/">
+        <div class="app-share-qr">
+          <p>QRコード（オフラインでも表示できます）</p>
+          <canvas id="app-share-qr-code" role="img" aria-label="ボドゲ管理の公開URLを開くQRコード"></canvas>
+        </div>
+      </section>
       <section class="settings-panel" aria-labelledby="backup-title">
         <h2 id="backup-title">データのバックアップ</h2>
         <button id="export-backup" type="button">JSONバックアップを書き出す</button>
@@ -97,6 +206,13 @@
           <p class="zip-restore-warning">ZIPに含まれない既存写真も削除されます。JSON復元とは異なり、この端末にだけ残っている写真も含めて置き換えます。</p>
           <p id="zip-restore-message" role="status"></p>
         </section>
+      </section>
+      <section class="settings-panel public-export-panel" aria-labelledby="public-export-title">
+        <h2 id="public-export-title">閲覧用データの書き出し</h2>
+        <p>閲覧専用アプリ向けの公開用ZIPを作成します。JSON・ZIPバックアップとは別形式で、個人用の復元には使えません。</p>
+        <p class="public-export-warning">書き出しただけではインターネットに公開されません。公開先へアップロードすると、ゲーム情報・自由メモ・所有状況・お気に入り・写真を第三者が閲覧・保存できるようになります。</p>
+        <button id="public-export-open" type="button">公開内容を確認する</button>
+        <p id="public-export-message" role="status" aria-live="polite"></p>
       </section>
       <section class="settings-panel photo-diagnostics" aria-labelledby="photo-diagnostics-title">
         <h2 id="photo-diagnostics-title">写真・公開版の診断</h2>
@@ -142,6 +258,20 @@
     <form id="edit-form">
       <h2 id="edit-title">ゲームを編集</h2>
       <label>ゲーム名 <span class="required">必須</span><input name="title" required maxlength="100"></label>
+      <label>ゲームの種類<select name="gameType" id="edit-game-type"><option value="base">基本ゲーム</option><option value="expansion">拡張セット</option></select></label>
+      <p id="edit-game-type-hint" class="hint"></p>
+      <fieldset id="edit-expansion-fields" class="expansion-fields" hidden>
+        <label>紐づけ先の基本ゲーム<select name="baseGameId" id="edit-base-game-id" required></select></label>
+        <p id="edit-expansion-hint" class="hint"></p>
+        <fieldset class="inheritance-options">
+          <legend>基本ゲームから引き継ぐ項目</legend>
+          <label><input id="edit-inherit-players" name="inheritPlayers" type="checkbox" checked>対応人数を引き継ぐ</label>
+          <label><input id="edit-inherit-recommended-players" name="inheritRecommendedPlayers" type="checkbox" checked>おすすめ人数を引き継ぐ</label>
+          <label><input id="edit-inherit-minutes" name="inheritMinutes" type="checkbox" checked>プレイ時間を引き継ぐ</label>
+          <label><input id="edit-inherit-genres" name="inheritGenres" type="checkbox" checked>ジャンルを引き継ぐ</label>
+        </fieldset>
+        <p class="hint">個別設定するプレイ時間は、基本ゲームと拡張を使用した合計時間です。</p>
+      </fieldset>
       <div class="pair"><label>最少人数<input name="minPlayers" type="number" min="1" max="100" required></label><label>最多人数<input name="maxPlayers" type="number" min="1" max="100" required></label></div>
       <fieldset class="genre-field"><legend>ジャンル（任意・複数選択可）</legend><button id="edit-genre-toggle" class="secondary genre-toggle" type="button" aria-expanded="false" aria-controls="edit-genre-options">ジャンルを選択</button><p id="edit-genre-selection" class="genre-selection" aria-live="polite">未選択</p><div id="edit-genre-options" class="genre-options" hidden></div></fieldset><fieldset class="recommended-field"><legend>おすすめ人数（任意・複数選択可）</legend><div id="edit-recommended-players" class="recommended-options" aria-describedby="edit-recommended-hint"></div><p id="edit-recommended-hint" class="recommended-hint" aria-live="polite"></p></fieldset><label>プレイ時間（分）<input name="minutes" type="number" min="1" max="10000" required></label>
       <label>所有状況<select name="status"><option value="owned">持っている</option><option value="wishlist">気になる</option></select></label>
@@ -157,6 +287,58 @@
       <button class="primary" type="submit">保存</button>
       <button id="edit-cancel" class="secondary" type="button">キャンセル</button>
     </form>
+  </dialog>
+  <dialog id="public-export-dialog" class="public-export-dialog" aria-labelledby="public-export-dialog-title">
+    <p class="eyebrow">PUBLIC DATA EXPORT</p>
+    <h2 id="public-export-dialog-title">公開予定の内容を確認</h2>
+    <p class="public-export-warning">公開後は第三者が情報や写真を閲覧・保存できます。自由メモ、所有状況、お気に入りも公開対象です。</p>
+    <p id="public-export-counts" class="public-export-summary"></p>
+    <p id="public-export-size" class="public-export-summary"></p>
+    <details id="public-export-details">
+      <summary>公開予定のゲーム・メモ・写真を確認</summary>
+      <div id="public-export-games" class="public-export-games"></div>
+    </details>
+    <label class="public-export-consent"><input id="public-export-consent" type="checkbox">公開対象を確認しました。閲覧者向けZIPの作成を承認します。</label>
+    <p id="public-export-dialog-message" role="status" aria-live="polite"></p>
+    <div class="public-export-actions">
+      <button id="public-export-approve" class="primary" type="button" disabled>承認してZIPを作成</button>
+      <button id="public-export-save" class="primary" type="button" hidden>共有・保存する</button>
+      <button id="public-export-cancel" class="secondary" type="button">キャンセル</button>
+    </div>
+  </dialog>
+  <dialog id="first-run-guide" class="guide-dialog" aria-labelledby="guide-dialog-title">
+    <div class="guide-dialog-header">
+      <p class="eyebrow">WELCOME GUIDE</p>
+      <h2 id="guide-dialog-title">初回利用ガイド</h2>
+      <p id="guide-page-counter" aria-live="polite">1 / 4</p>
+    </div>
+    <article id="guide-page-1" class="guide-page">
+      <h3>ボドゲ管理アプリの紹介</h3>
+      <p>お気に入りのボードゲームや、これから遊びたいゲームを自分の端末で管理するアプリです。</p>
+      <p>ゲームを登録しておけば、遊ぶメンバーや気分に合わせてコレクションを探せます。</p>
+    </article>
+    <article id="guide-page-2" class="guide-page" hidden>
+      <h3>ゲーム登録と検索</h3>
+      <p>「登録」からゲーム名、人数、プレイ時間、ジャンル、メモなどを記録できます。カードから編集・削除もできます。</p>
+      <p>検索では、名前・メモに加えて人数や時間、ジャンル、お気に入りなどを組み合わせて絞り込めます。</p>
+    </article>
+    <article id="guide-page-3" class="guide-page" hidden>
+      <h3>ホーム画面への追加とオフライン利用</h3>
+      <p>ブラウザーのメニューからホーム画面に追加すると、アプリをすぐ開けます。iPhoneはSafariの共有メニュー、AndroidはChromeのメニューを使います。</p>
+      <p>初回はオンラインでアプリを開き、画面とキャッシュの読み込みが終わるまで待ってください。その後はオフラインでも利用できます。</p>
+    </article>
+    <article id="guide-page-4" class="guide-page" hidden>
+      <h3>データ保存とバックアップ</h3>
+      <p>ゲーム情報と写真はこの端末のブラウザーに保存され、端末間では自動同期されません。ブラウザーデータ消去や端末故障で失われることがあります。</p>
+      <p>写真を含めて保存するには、設定から定期的にZIPバックアップを作成してください。ZIP復元は現在のゲーム情報と写真を置き換えます。</p>
+    </article>
+    <p id="guide-save-message" role="status" aria-live="polite"></p>
+    <div class="guide-dialog-actions">
+      <button id="guide-back" class="secondary" type="button" hidden>戻る</button>
+      <button id="guide-skip" class="secondary" type="button">スキップ</button>
+      <button id="guide-next" class="primary" type="button">次へ</button>
+      <button id="guide-start" class="primary" type="button" hidden>さっそく使ってみる</button>
+    </div>
   </dialog>
   <footer>いい時間は、いいゲームから。</footer>
 </body>

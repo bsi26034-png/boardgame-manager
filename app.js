@@ -1,7 +1,15 @@
 const storageKey = 'boardgame-manager-v1';
 const viewPreferenceKey = 'boardgame-manager-view';
-const APP_VERSION = '2026.12.03-diagnostic.1';
-const EXPECTED_SHELL_CACHE = 'boardgame-manager-shell-v2';
+const guideStateKey = 'boardgame-manager-onboarding-v1';
+const APP_INFO = Object.freeze({
+  name: 'ボドゲ管理',
+  version: '1.2.0',
+  codeVersion: '2026.12.04-public-export.1',
+  sourceUrl: 'https://github.com/bsi26034-png/boardgame-manager'
+});
+const EXPECTED_SHELL_CACHE = 'boardgame-manager-shell-v9';
+const APP_SHARE_URL = 'https://bsi26034-png.github.io/boardgame-manager/';
+const APP_SHARE_INTRO = 'お気に入りのボードゲームを、ひとつの棚に。ゲームのコレクションを手軽に管理できるアプリです。';
 const zipBackup = new BoardZipBackup(fflate);
 const form = document.querySelector('#game-form');
 const search = document.querySelector('#search');
@@ -44,6 +52,91 @@ let photoLoadNotice = '';
 let zipCleanupNotice = '';
 let preparedZip = null;
 let diagnosticRunning = false;
+let guidePageIndex = 0;
+
+function hasLegacyInstallMarker() {
+  try {
+    return Boolean(localStorage.getItem(storageKey) ||
+      localStorage.getItem(viewPreferenceKey));
+  } catch {
+    return false;
+  }
+}
+
+const legacyInstallMarker = hasLegacyInstallMarker();
+
+function readGuideState() {
+  try { return localStorage.getItem(guideStateKey); }
+  catch { return null; }
+}
+
+function saveGuideState(value) {
+  try {
+    localStorage.setItem(guideStateKey, value);
+    return true;
+  } catch (error) {
+    console.error('Unable to save onboarding state:', error);
+    return false;
+  }
+}
+
+const guideDialog = document.querySelector('#first-run-guide');
+const guidePages = [
+  document.querySelector('#guide-page-1'),
+  document.querySelector('#guide-page-2'),
+  document.querySelector('#guide-page-3'),
+  document.querySelector('#guide-page-4')
+];
+
+function renderGuidePage() {
+  guidePages.forEach((page, index) => { page.hidden = index !== guidePageIndex; });
+  document.querySelector('#guide-page-counter').textContent = `${guidePageIndex + 1} / ${guidePages.length}`;
+  document.querySelector('#guide-back').hidden = guidePageIndex === 0;
+  document.querySelector('#guide-next').hidden = guidePageIndex === guidePages.length - 1;
+  document.querySelector('#guide-start').hidden = guidePageIndex !== guidePages.length - 1;
+}
+
+function openGuide() {
+  guidePageIndex = 0;
+  renderGuidePage();
+  document.querySelector('#guide-save-message').textContent = '';
+  if (!guideDialog.open) guideDialog.showModal();
+}
+
+function finishGuide() {
+  const saved = saveGuideState('completed');
+  guideDialog.close();
+  if (!saved) {
+    message.textContent = 'ガイドを閉じましたが完了状態を保存できませんでした。次回もガイドが表示される場合があります。';
+  }
+}
+
+document.querySelector('#guide-next').addEventListener('click', () => {
+  guidePageIndex = Math.min(guidePageIndex + 1, guidePages.length - 1);
+  renderGuidePage();
+});
+document.querySelector('#guide-back').addEventListener('click', () => {
+  guidePageIndex = Math.max(guidePageIndex - 1, 0);
+  renderGuidePage();
+});
+document.querySelector('#guide-skip').addEventListener('click', finishGuide);
+document.querySelector('#guide-start').addEventListener('click', finishGuide);
+document.querySelector('#review-guide').addEventListener('click', openGuide);
+guideDialog.addEventListener('cancel', event => {
+  event.preventDefault();
+  finishGuide();
+});
+
+function selectInstallPlatform(platform) {
+  const isIPhone = platform === 'iphone';
+  document.querySelector('#platform-iphone').setAttribute('aria-selected', String(isIPhone));
+  document.querySelector('#platform-android').setAttribute('aria-selected', String(!isIPhone));
+  document.querySelector('#iphone-instructions').hidden = !isIPhone;
+  document.querySelector('#android-instructions').hidden = isIPhone;
+}
+
+document.querySelector('#platform-iphone').addEventListener('click', () => selectInstallPlatform('iphone'));
+document.querySelector('#platform-android').addEventListener('click', () => selectInstallPlatform('android'));
 
 function readViewPreference() {
   try {
@@ -60,9 +153,16 @@ let viewMode = readViewPreference();
 const loadErrorMessage = '保存データを読み込めませんでした。既存データを保護するため、登録・編集・お気に入りの変更・削除・復元を停止しています。他のタブを閉じ、保存データやブラウザーのIndexedDB設定を確認して再読み込みしてください。';
 
 function validGame(game) {
+  const gameTypeIsValid = Boolean(game && typeof game === 'object' &&
+    (!('gameType' in game) || game.gameType === 'base' || game.gameType === 'expansion'));
+  const expansionFieldsAreValid = game?.gameType !== 'expansion' ||
+    (typeof game.baseGameId === 'string' && game.baseGameId.length > 0 &&
+      ['inheritPlayers', 'inheritRecommendedPlayers', 'inheritMinutes', 'inheritGenres']
+        .every(key => typeof game[key] === 'boolean'));
   return game && typeof game.id === 'string' && game.id.trim().length > 0 &&
     typeof game.title === 'string' && game.title.trim().length > 0 && game.title.length <= 100 &&
     typeof game.notes === 'string' && game.notes.length <= 1000 && ['owned', 'wishlist'].includes(game.status) &&
+    gameTypeIsValid && expansionFieldsAreValid &&
     (!('favorite' in game) || typeof game.favorite === 'boolean') &&
     (!('genreIds' in game) || (Array.isArray(game.genreIds) &&
       new Set(game.genreIds).size === game.genreIds.length &&
@@ -86,7 +186,24 @@ function parseSavedGames(raw) {
   if (!Array.isArray(saved) || !saved.every(validGame) ||
       new Set(saved.map(game => game.id)).size !== saved.length) throw new Error('Invalid data');
   return saved.map(game => ({ ...game,
+    gameType: game.gameType ?? 'base',
     recommendedPlayers: [...(game.recommendedPlayers ?? [])].sort((a, b) => a - b) }));
+}
+
+function legacyGamesAsBases(items) {
+  return items.map(game => {
+    const { baseGameId, inheritPlayers, inheritRecommendedPlayers, inheritMinutes, inheritGenres, ...base } = game;
+    return { ...base, gameType: 'base' };
+  });
+}
+
+function parseBackupGames(items, version, currentVersion) {
+  if (version === currentVersion && (!Array.isArray(items) ||
+      items.some(game => !game || !['base', 'expansion'].includes(game.gameType)))) {
+    throw new Error('新しいバックアップにはゲーム種類の指定が必要です。');
+  }
+  const parsed = parseSavedGames(JSON.stringify(items));
+  return version < currentVersion ? legacyGamesAsBases(parsed) : parsed;
 }
 
 function failStorage() {
@@ -101,12 +218,133 @@ function failStorage() {
   document.querySelector('#restore-backup').disabled = true;
   document.querySelector('#export-backup').disabled = true;
   for (const id of ['#restore-zip', '#export-zip', '#save-zip']) document.querySelector(id).disabled = true;
+  document.querySelector('#public-export-open').disabled = true;
   document.querySelector('#empty').hidden = true;
   for (const button of list.querySelectorAll('button')) button.disabled = true;
   setGenreControlsBusy();
 }
 const storage = new BoardStorage(parseSavedGames);
 storage.onfailure = failStorage;
+const publicDataExport = new BoardGamePublicExport(fflate, {
+  catalog: BoardGameCatalog,
+  validateRelations: (savedGames, savedGenres) => storage.validateRelations(savedGames, savedGenres)
+});
+
+const { gameTypeOf } = BoardGameCatalog;
+
+function extensionsFor(baseGameId) {
+  return BoardGameCatalog.extensionsFor(games, baseGameId);
+}
+
+function baseGameFor(game) {
+  return BoardGameCatalog.baseGameFor(games, game);
+}
+
+function inherited(inputForm, key) {
+  return inputForm.elements.namedItem(key)?.checked === true;
+}
+
+function populateBaseGameSelect(inputForm, selectedId, excludeId) {
+  const isRegistration = inputForm === form;
+  const select = inputForm.elements.namedItem('baseGameId');
+  select.replaceChildren();
+  const placeholder = document.createElement('option');
+  placeholder.value = '';
+  placeholder.textContent = '基本ゲームを選択してください';
+  select.append(placeholder);
+  for (const game of games.filter(item => gameTypeOf(item) === 'base' && item.id !== excludeId)
+    .sort((a, b) => a.title.localeCompare(b.title, 'ja', { sensitivity: 'base' }))) {
+    const option = document.createElement('option');
+    option.value = game.id;
+    option.textContent = game.title;
+    select.append(option);
+  }
+  select.value = selectedId ?? '';
+  if (![...select.options].some(option => option.value === select.value)) select.value = '';
+  const hint = document.querySelector(isRegistration ? '#expansion-registration-hint' : '#edit-expansion-hint');
+  if (select.options.length === 1) {
+    hint.textContent = '拡張セットを登録するには、先に基本ゲームを登録してください。';
+  } else if (!select.value) {
+    hint.textContent = '紐づけ先の基本ゲームを選択してください。';
+  } else {
+    hint.textContent = '';
+  }
+}
+
+function syncInheritedValues(inputForm) {
+  if (inputForm.elements.namedItem('gameType').value !== 'expansion') return;
+  const base = games.find(game => game.id === inputForm.elements.namedItem('baseGameId').value &&
+    gameTypeOf(game) === 'base');
+  if (!base) return;
+  if (inherited(inputForm, 'inheritPlayers')) {
+    inputForm.elements.namedItem('minPlayers').value = String(base.minPlayers);
+    inputForm.elements.namedItem('maxPlayers').value = String(base.maxPlayers);
+  }
+  if (inherited(inputForm, 'inheritMinutes')) {
+    inputForm.elements.namedItem('minutes').value = String(base.minutes);
+  }
+  const selectedRecommended = inherited(inputForm, 'inheritRecommendedPlayers') ?
+    [...(base.recommendedPlayers ?? [])] : selectedRecommendedPlayers(inputForm);
+  refreshRecommendedPlayers(inputForm, selectedRecommended);
+  const selectedGenres = inherited(inputForm, 'inheritGenres') ?
+    [...(base.genreIds ?? [])] : selectedGenreIds(inputForm);
+  refreshGenreOptions(inputForm, selectedGenres);
+}
+
+function refreshExpansionForm(inputForm, excludeId = null) {
+  const isRegistration = inputForm === form;
+  const typeSelect = inputForm.elements.namedItem('gameType');
+  const isExpansion = typeSelect.value === 'expansion';
+  const wrapper = document.querySelector(isRegistration ? '#expansion-registration-fields' : '#edit-expansion-fields');
+  const baseSelect = inputForm.elements.namedItem('baseGameId');
+  const previousBaseId = baseSelect.value;
+  populateBaseGameSelect(inputForm, previousBaseId, excludeId);
+  wrapper.hidden = !isExpansion;
+  baseSelect.required = isExpansion;
+  baseSelect.disabled = loadFailed || busy || !isExpansion || baseSelect.options.length <= 1;
+  for (const key of ['inheritPlayers', 'inheritRecommendedPlayers', 'inheritMinutes', 'inheritGenres']) {
+    inputForm.elements.namedItem(key).disabled = loadFailed || busy || !isExpansion;
+  }
+  const playersInherited = isExpansion && inherited(inputForm, 'inheritPlayers');
+  const minutesInherited = isExpansion && inherited(inputForm, 'inheritMinutes');
+  const genresInherited = isExpansion && inherited(inputForm, 'inheritGenres');
+  inputForm.elements.namedItem('minPlayers').disabled = loadFailed || busy || playersInherited;
+  inputForm.elements.namedItem('maxPlayers').disabled = loadFailed || busy || playersInherited;
+  inputForm.elements.namedItem('minutes').disabled = loadFailed || busy || minutesInherited;
+  for (const input of recommendedOptions(inputForm).querySelectorAll('input')) {
+    input.disabled = loadFailed || busy || (isExpansion && inherited(inputForm, 'inheritRecommendedPlayers'));
+  }
+  document.querySelector(isRegistration ? '#genre-toggle' : '#edit-genre-toggle').disabled =
+    loadFailed || busy || genresInherited;
+  for (const input of genreOptions(inputForm).querySelectorAll('input')) {
+    input.disabled = loadFailed || busy || genresInherited;
+  }
+  if (!isRegistration) {
+    const hint = document.querySelector('#edit-game-type-hint');
+    const linked = editingGame && gameTypeOf(editingGame) === 'base' ? extensionsFor(editingGame.id) : [];
+    const expansionOption = typeSelect.querySelector('option[value="expansion"]');
+    expansionOption.disabled = linked.length > 0;
+    hint.textContent = linked.length ?
+      `拡張が紐づいているため種類を変更できません: ${linked.map(item => item.title).join('、')}` : '';
+  }
+}
+
+for (const inputForm of [form, editForm]) {
+  inputForm.elements.namedItem('gameType').addEventListener('change', () => {
+    refreshExpansionForm(inputForm, inputForm === editForm ? editingGame?.id ?? null : null);
+    syncInheritedValues(inputForm);
+  });
+  inputForm.elements.namedItem('baseGameId').addEventListener('change', () => {
+    syncInheritedValues(inputForm);
+    refreshExpansionForm(inputForm, inputForm === editForm ? editingGame?.id ?? null : null);
+  });
+  for (const key of ['inheritPlayers', 'inheritRecommendedPlayers', 'inheritMinutes', 'inheritGenres']) {
+    inputForm.elements.namedItem(key).addEventListener('change', () => {
+      syncInheritedValues(inputForm);
+      refreshExpansionForm(inputForm, inputForm === editForm ? editingGame?.id ?? null : null);
+    });
+  }
+}
 
 function setBusy(value) {
   busy = value;
@@ -119,11 +357,14 @@ function setBusy(value) {
   for (const id of ['#restore-zip', '#export-zip', '#save-zip']) {
     document.querySelector(id).disabled = loadFailed || busy;
   }
+  document.querySelector('#public-export-open').disabled = loadFailed || busy;
   for (const id of ['#run-photo-diagnostics', '#inspect-zip', '#inspect-zip-button', '#copy-diagnostic-report']) {
     document.querySelector(id).disabled = busy || diagnosticRunning;
   }
   for (const button of list.querySelectorAll('button')) button.disabled = loadFailed || busy;
   setGenreControlsBusy();
+  refreshExpansionForm(form);
+  refreshExpansionForm(editForm, editingGame?.id ?? null);
 }
 
 function setGenreControlsBusy() {
@@ -137,7 +378,91 @@ function setGenreControlsBusy() {
 const diagnosticAppVersion = document.querySelector('#diagnostic-app-version');
 const diagnosticReport = document.querySelector('#diagnostic-report');
 const diagnosticMessage = document.querySelector('#diagnostic-message');
-diagnosticAppVersion.textContent = `アプリのコード版: ${APP_VERSION}`;
+diagnosticAppVersion.textContent = `アプリのコード版: ${APP_INFO.codeVersion}`;
+document.querySelector('#app-info-name').textContent = APP_INFO.name;
+document.querySelector('#app-info-version').textContent = APP_INFO.version;
+document.querySelector('#app-info-release-version').textContent = APP_INFO.version;
+document.querySelector('#app-source-link').href = APP_INFO.sourceUrl;
+document.querySelector('#app-share-name').textContent = APP_INFO.name;
+
+function renderAppShareQr() {
+  const canvas = document.querySelector('#app-share-qr-code');
+  const status = document.querySelector('#app-share-message');
+  try {
+    const qr = qrcode(0, 'M');
+    qr.addData(APP_SHARE_URL);
+    qr.make();
+    const moduleCount = qr.getModuleCount();
+    const quietZone = 4;
+    const moduleSize = 6;
+    const dimension = (moduleCount + quietZone * 2) * moduleSize;
+    const context = canvas.getContext('2d', { alpha: false });
+    if (!context) throw new Error('Canvas 2D context is unavailable');
+    canvas.width = dimension;
+    canvas.height = dimension;
+    context.fillStyle = '#fff';
+    context.fillRect(0, 0, dimension, dimension);
+    context.fillStyle = '#273c36';
+    for (let row = 0; row < moduleCount; row++) {
+      for (let column = 0; column < moduleCount; column++) {
+        if (qr.isDark(row, column)) {
+          context.fillRect((column + quietZone) * moduleSize,
+            (row + quietZone) * moduleSize, moduleSize, moduleSize);
+        }
+      }
+    }
+  } catch (error) {
+    status.textContent = 'QRコードを表示できませんでした。公開URLをご確認ください。';
+    console.error('App share QR generation failed:', error);
+  }
+}
+
+renderAppShareQr();
+
+document.querySelector('#app-share-button').addEventListener('click', async () => {
+  const status = document.querySelector('#app-share-message');
+  if (typeof navigator.share !== 'function') {
+    status.textContent = 'このブラウザーでは共有機能を利用できません。公開URLをコピーして共有してください。';
+    return;
+  }
+  try {
+    await navigator.share({ text: `${APP_SHARE_INTRO}\n${APP_SHARE_URL}` });
+    status.textContent = '共有画面を開きました。';
+  } catch (error) {
+    if (error?.name === 'AbortError') {
+      status.textContent = '共有をキャンセルしました。';
+      return;
+    }
+    status.textContent = '共有できませんでした。公開URLをコピーして共有してください。';
+    console.error('App sharing failed:', error);
+  }
+});
+
+document.querySelector('#copy-app-url').addEventListener('click', async () => {
+  const input = document.querySelector('#app-share-url');
+  const status = document.querySelector('#app-share-message');
+  try {
+    let copied = false;
+    if (typeof navigator.clipboard?.writeText === 'function') {
+      try {
+        await navigator.clipboard.writeText(APP_SHARE_URL);
+        copied = true;
+      } catch {
+        copied = false;
+      }
+    }
+    if (!copied) {
+      input.focus();
+      input.select();
+      copied = document.execCommand('copy');
+    }
+    if (!copied) throw new Error('Clipboard copy was not available');
+    status.textContent = '公開URLをコピーしました。';
+  } catch (error) {
+    status.textContent = 'URLをコピーできませんでした。URL欄を長押ししてコピーしてください。';
+    console.error('App URL copy failed:', error);
+  }
+});
 
 function workerCacheVersion(worker) {
   if (!worker || typeof globalThis.MessageChannel !== 'function') {
@@ -248,7 +573,7 @@ document.querySelector('#run-photo-diagnostics').addEventListener('click', async
   try {
     const { games: savedGames, images } = await storage.diagnosticSnapshot();
     const lines = [
-      `ボドゲ管理 診断 / アプリコード版 ${APP_VERSION}`,
+      `ボドゲ管理 診断 / アプリコード版 ${APP_INFO.codeVersion}`,
       `診断日時: ${new Date().toISOString()}`,
       '確認方法: IndexedDBは読み取り専用。診断情報は外部送信していません。',
       `ゲーム件数: ${savedGames.length}`,
@@ -288,7 +613,7 @@ document.querySelector('#run-photo-diagnostics').addEventListener('click', async
     diagnosticMessage.textContent = '保存写真の確認が完了しました。結果はこの端末内だけに表示しています。';
   } catch (error) {
     appendDiagnosticSection([
-      `ボドゲ管理 診断 / アプリコード版 ${APP_VERSION}`,
+      `ボドゲ管理 診断 / アプリコード版 ${APP_INFO.codeVersion}`,
       `IndexedDB診断に失敗: ${error.message || '読み取りエラー'}`
     ]);
     diagnosticMessage.textContent = '診断に失敗しました。既存データは変更していません。';
@@ -310,7 +635,14 @@ document.querySelector('#inspect-zip-button').addEventListener('click', async ()
   setBusy(busy);
   diagnosticMessage.textContent = 'ZIPを展開・検証しています。既存データは変更しません…';
   try {
-    const inspected = await zipBackup.inspect(file);
+    const inspected = await zipBackup.inspect(file, {
+      validateData: (data, manifest) => {
+        const gamesToValidate = parseBackupGames(data.games, manifest.version, 2);
+        storage.validateRelations(gamesToValidate, data.genres, {
+          requireExplicitTypes: manifest.version === 2
+        });
+      }
+    });
     const lines = [
       `ZIP検査: ${file.name} / ${file.size} bytes`,
       '処理方法: 復元・IndexedDBへの書き込みなし。ZIPと画像を端末内で検証しました。',
@@ -361,13 +693,13 @@ document.querySelector('#copy-diagnostic-report').addEventListener('click', asyn
   }
 });
 
-async function save(nextGames, nextGenres, expectedGenres) {
+async function save(nextGames, nextGenres, expectedGenres, options = {}) {
   if (loadFailed) {
     message.textContent = loadErrorMessage;
     return false;
   }
   try {
-    games = await storage.replace(nextGames, games, nextGenres, expectedGenres);
+    games = await storage.replace(nextGames, games, nextGenres, expectedGenres, options);
     if (nextGenres !== undefined) genres = nextGenres;
     return true;
   } catch {
@@ -659,7 +991,9 @@ function refreshRecommendedPlayers(inputForm, selected = selectedRecommendedPlay
     checkbox.name = 'recommendedPlayers';
     checkbox.value = String(value);
     checkbox.checked = selected.includes(value);
-    checkbox.disabled = loadFailed || busy;
+    checkbox.disabled = loadFailed || busy ||
+      (inputForm.elements.namedItem('gameType').value === 'expansion' &&
+        inherited(inputForm, 'inheritRecommendedPlayers'));
     checkbox.addEventListener('change', () => refreshRecommendedPlayers(inputForm));
     label.append(checkbox, element('span', '', `${value}人${outside ? '（範囲外）' : ''}`));
     container.append(label);
@@ -703,7 +1037,8 @@ function refreshGenreOptions(inputForm, selected = selectedGenreIds(inputForm)) 
     input.name = 'genreIds';
     input.value = genre.id;
     input.checked = selected.includes(genre.id);
-    input.disabled = busy || loadFailed;
+    input.disabled = busy || loadFailed ||
+      (inputForm.elements.namedItem('gameType').value === 'expansion' && inherited(inputForm, 'inheritGenres'));
     input.addEventListener('change', () => showSelectedGenres(inputForm));
     label.append(input, element('span', '', genre.name));
     container.append(label);
@@ -800,22 +1135,6 @@ document.querySelector('#genre-add-form').addEventListener('submit', async event
   if (await manageGenre(() => storage.addGenre(input.value), 'ジャンルを追加しました。')) input.value = '';
 });
 
-function filterGames(items, criteria) {
-  const query = criteria.query.trim().toLocaleLowerCase();
-  return items.filter(game => (criteria.status === 'all' || game.status === criteria.status) &&
-    (!criteria.favoritesOnly || game.favorite === true) &&
-    `${game.title} ${game.notes}`.toLocaleLowerCase().includes(query) &&
-    (criteria.playerCount === null || (criteria.playerMode === 'recommended' ?
-      (game.recommendedPlayers ?? []).includes(criteria.playerCount) :
-      game.minPlayers <= criteria.playerCount && criteria.playerCount <= game.maxPlayers)) &&
-    (criteria.minutesLimit === null || game.minutes <= criteria.minutesLimit) &&
-    (!criteria.minutesCategory || criteria.minutesCategory === 'all' ||
-      (criteria.minutesCategory === 'light' && game.minutes < 30) ||
-      (criteria.minutesCategory === 'medium' && game.minutes >= 30 && game.minutes <= 60) ||
-      (criteria.minutesCategory === 'heavy' && game.minutes > 60)) &&
-    (criteria.genreIds.length === 0 || (game.genreIds ?? []).some(id => criteria.genreIds.includes(id))));
-}
-
 function syncScreenVisibility() {
   for (const [name, screen] of Object.entries(screens)) screen.hidden = name !== activeScreen;
   for (const name of ['home', 'search', 'register', 'favorites']) {
@@ -828,11 +1147,17 @@ function isEditDirty() {
   if (!editingGame) return false;
   const fieldsChanged = ['title', 'minPlayers', 'maxPlayers', 'minutes', 'status', 'notes']
     .some(key => editForm.elements.namedItem(key).value !== String(editingGame[key]));
+  const gameType = editForm.elements.namedItem('gameType').value;
+  const relationChanged = gameType !== gameTypeOf(editingGame) ||
+    (gameType === 'expansion' && (
+      editForm.elements.namedItem('baseGameId').value !== editingGame.baseGameId ||
+      ['inheritPlayers', 'inheritRecommendedPlayers', 'inheritMinutes', 'inheritGenres']
+        .some(key => editForm.elements.namedItem(key).checked !== editingGame[key])));
   const selectedGenres = [...selectedGenreIds(editForm)].sort();
   const originalGenres = [...(editingGame.genreIds ?? [])].sort();
   const selectedPlayers = selectedRecommendedPlayers(editForm).sort((a, b) => a - b);
   const originalPlayers = [...(editingGame.recommendedPlayers ?? [])].sort((a, b) => a - b);
-  return fieldsChanged || JSON.stringify(selectedGenres) !== JSON.stringify(originalGenres) ||
+  return fieldsChanged || relationChanged || JSON.stringify(selectedGenres) !== JSON.stringify(originalGenres) ||
     JSON.stringify(selectedPlayers) !== JSON.stringify(originalPlayers) || editPhotoChange !== undefined;
 }
 
@@ -840,6 +1165,7 @@ function clearEdit() {
   editDialog.close();
   editingGame = null;
   editForm.reset();
+  refreshExpansionForm(editForm);
   photoPreviewElements(true).input.value = '';
   clearEditPhotoPreview();
   editPhotoChange = undefined;
@@ -876,6 +1202,12 @@ function openEdit(game) {
   for (const key of ['title', 'minPlayers', 'maxPlayers', 'minutes', 'status', 'notes']) {
     editForm.elements.namedItem(key).value = game[key];
   }
+  editForm.elements.namedItem('gameType').value = gameTypeOf(game);
+  for (const key of ['inheritPlayers', 'inheritRecommendedPlayers', 'inheritMinutes', 'inheritGenres']) {
+    editForm.elements.namedItem(key).checked = gameTypeOf(game) !== 'expansion' || game[key] === true;
+  }
+  populateBaseGameSelect(editForm,
+    gameTypeOf(game) === 'expansion' ? game.baseGameId : '', game.id);
   editMessage.textContent = '';
   editPhotoChange = undefined;
   photoPreviewElements(true).input.value = '';
@@ -886,6 +1218,7 @@ function openEdit(game) {
       'JPEG・PNG・WebPに対応。HEIC/HEIFはブラウザーが読み込める場合に変換します。');
   refreshRecommendedPlayers(editForm, game.recommendedPlayers ?? []);
   refreshGenreOptions(editForm, game.genreIds ?? []);
+  refreshExpansionForm(editForm, game.id);
   editDialog.showModal();
 }
 
@@ -911,7 +1244,13 @@ async function toggleFavorite(game) {
 }
 
 async function deleteGame(game) {
-  if (loadFailed || busy || !confirm(`「${game.title}」を削除しますか？`)) return;
+  if (loadFailed || busy) return;
+  const children = extensionsFor(game.id);
+  if (children.length) {
+    message.textContent = `「${game.title}」には拡張が紐づいているため削除できません。先に拡張の紐づけを変更してください: ${children.map(item => item.title).join('、')}`;
+    return;
+  }
+  if (!confirm(`「${game.title}」を削除しますか？`)) return;
   setBusy(true);
   try {
     await storage.deleteGame(game, game);
@@ -926,8 +1265,8 @@ async function deleteGame(game) {
     }
     render();
     renderGenres();
-  } catch {
-    message.textContent = 'ゲームの削除を保存できませんでした。ゲームと写真は保持しています。保存設定や空き容量を確認して再度お試しください。別のタブで変更された場合は再読み込みしてください。';
+  } catch (error) {
+    message.textContent = `ゲームの削除を保存できませんでした。${error.message || ''} ゲームと写真は保持しています。別のタブで変更された場合は再読み込みしてください。`;
   } finally {
     setBusy(false);
   }
@@ -945,16 +1284,57 @@ function renderGameDetail() {
   const photo = element('div', 'detail-photo', '⚄');
   if (attachPhoto(photo, game, `${game.title}の箱の写真`)) photo.removeAttribute('aria-hidden');
   else photo.setAttribute('aria-hidden', 'true');
+  const isExpansion = gameTypeOf(game) === 'expansion';
+  const inheritedLabel = (key, label) => `${label}${isExpansion && game[key] ? '（基本ゲームから引き継ぎ）' : ''}`;
   content.append(
     photo,
     element('span', `badge ${game.status}`, game.status === 'owned' ? '持っている' : '気になる'),
+    element('span', 'badge game-type-badge', isExpansion ? '拡張セット' : '基本ゲーム'),
     element('h1', 'detail-title', game.title),
-    element('p', 'details', `対応人数：${game.minPlayers}〜${game.maxPlayers} 人`),
-    element('p', 'details', `おすすめ人数：${(game.recommendedPlayers ?? []).length ?
+    element('p', 'details', `${inheritedLabel('inheritPlayers', '対応人数')}：${game.minPlayers}〜${game.maxPlayers} 人`),
+    element('p', 'details', `${inheritedLabel('inheritRecommendedPlayers', 'おすすめ人数')}：${(game.recommendedPlayers ?? []).length ?
       [...game.recommendedPlayers].sort((a, b) => a - b).map(value => `${value}人`).join('・') : '未設定'}`),
-    element('p', 'details', `プレイ時間：${game.minutes} 分`),
-    element('p', 'details game-genres', `ジャンル：${genreNames.length ? genreNames.join('・') : '未設定'}`));
+    element('p', 'details', `${inheritedLabel('inheritMinutes', 'プレイ時間')}：${game.minutes} 分`),
+    element('p', 'details game-genres', `${inheritedLabel('inheritGenres', 'ジャンル')}：${genreNames.length ? genreNames.join('・') : '未設定'}`));
   if (game.notes) content.append(element('p', 'notes detail-notes', game.notes));
+  if (isExpansion) {
+    const base = baseGameFor(game);
+    const baseSection = element('section', 'detail-base-game', '');
+    baseSection.append(element('h2', '', '必要な基本ゲーム'));
+    if (base) {
+      const link = element('button', 'secondary', base.title);
+      link.type = 'button';
+      link.addEventListener('click', () => openGameDetails(base));
+      baseSection.append(link);
+    } else {
+      baseSection.append(element('p', 'details', '紐づけ先の基本ゲームが見つかりません。再読み込みしてください。'));
+    }
+    content.append(baseSection);
+  } else {
+    const children = BoardGameCatalog.sortGamesByName(extensionsFor(game.id));
+    const section = element('section', 'detail-expansions', '');
+    section.append(element('h2', '', `紐づけられた拡張（${children.length}件）`));
+    const add = element('button', 'secondary', '拡張を登録する');
+    add.type = 'button';
+    add.disabled = loadFailed || busy;
+    add.addEventListener('click', () => openExpansionRegistration(game.id));
+    section.append(add);
+    for (const child of children) {
+      const row = element('article', 'expansion-row', '');
+      const thumbnail = element('div', 'expansion-thumbnail', '⚄');
+      if (attachPhoto(thumbnail, child, `${child.title}の写真`)) thumbnail.removeAttribute('aria-hidden');
+      else thumbnail.setAttribute('aria-hidden', 'true');
+      const info = element('div', 'expansion-row-info', '');
+      const title = element('button', 'secondary expansion-link', child.title);
+      title.type = 'button';
+      title.addEventListener('click', () => openGameDetails(child));
+      info.append(title,
+        element('span', `badge ${child.status}`, child.status === 'owned' ? '持っている' : '気になる'));
+      row.append(thumbnail, info);
+      section.append(row);
+    }
+    content.append(section);
+  }
   const favorite = document.querySelector('#detail-favorite');
   favorite.textContent = game.favorite === true ? '♥ お気に入り解除' : '♡ お気に入り登録';
   favorite.setAttribute('aria-pressed', String(game.favorite === true));
@@ -963,11 +1343,37 @@ function renderGameDetail() {
   document.querySelector('#detail-delete').disabled = loadFailed || busy;
 }
 
+function openExpansionRegistration(baseGameId) {
+  const base = games.find(game => game.id === baseGameId && gameTypeOf(game) === 'base');
+  if (!base) {
+    message.textContent = '拡張を登録する前に、基本ゲームを先に登録してください。';
+    return;
+  }
+  form.reset();
+  clearNewPhoto();
+  form.elements.namedItem('gameType').value = 'expansion';
+  for (const key of ['inheritPlayers', 'inheritRecommendedPlayers', 'inheritMinutes', 'inheritGenres']) {
+    form.elements.namedItem(key).checked = true;
+  }
+  populateBaseGameSelect(form, base.id);
+  syncInheritedValues(form);
+  refreshExpansionForm(form);
+  refreshRecommendedPlayers(form);
+  refreshGenreOptions(form);
+  message.textContent = '';
+  switchScreen('register');
+}
+
 function releaseUnusedPhotoUrls(visible) {
   const keep = new Map(visible.map(game => [game.id, game]));
   if (activeScreen === 'detail' && activeGameId) {
     const game = games.find(item => item.id === activeGameId);
-    if (game) keep.set(game.id, game);
+    if (game) {
+      keep.set(game.id, game);
+      if (gameTypeOf(game) === 'base') {
+        for (const child of extensionsFor(game.id)) keep.set(child.id, child);
+      }
+    }
   }
   if (editingGame && editDialog.open) keep.set(editingGame.id, editingGame);
   for (const id of photoUrls.keys()) {
@@ -1004,30 +1410,36 @@ document.querySelector('#detail-delete').addEventListener('click', () => {
 
 function render() {
   syncScreenVisibility();
+  refreshExpansionForm(form);
+  refreshExpansionForm(editForm, editingGame?.id ?? null);
   const playerValue = playerCount.value === '' ? null : Number(playerCount.value);
   const minutesValue = minutesMode.value === 'limit' && minutesLimit.value !== '' ?
     Number(minutesLimit.value) : null;
-  const searchResults = filterGames(games, {
+  const searchResults = BoardGameCatalog.sortGamesByName(BoardGameCatalog.filterGames(games, {
     query: search.value,
     status: filter.value,
     favoritesOnly: favoritesOnly.checked,
+    includeExpansions: document.querySelector('#search-include-expansions').checked,
     playerMode: playerMode.value,
     playerCount: Number.isInteger(playerValue) && playerValue >= 1 ? playerValue : null,
     minutesLimit: Number.isInteger(minutesValue) && minutesValue >= 1 ? minutesValue : null,
     minutesCategory: minutesCategory.value,
     genreIds: selectedSearchGenreIds()
-  }).sort((a, b) => a.title.localeCompare(b.title, 'ja', { sensitivity: 'base' }));
+  }));
   const visible = activeScreen === 'search' ? searchResults :
-    activeScreen === 'favorites' ? games.filter(game => game.favorite === true)
-      .sort((a, b) => a.title.localeCompare(b.title, 'ja', { sensitivity: 'base' })) :
-      activeScreen === 'home' ? [...games].sort((a, b) => a.title.localeCompare(b.title, 'ja', { sensitivity: 'base' })) : [];
+    activeScreen === 'favorites' ? BoardGameCatalog.sortGamesByName(BoardGameCatalog.favoriteGames(games)) :
+      activeScreen === 'home' ? BoardGameCatalog.sortGamesByName(BoardGameCatalog.baseGames(games)) : [];
   resultsHeading.textContent = activeScreen === 'search' ? '検索結果' :
     activeScreen === 'favorites' ? 'お気に入り' : 'マイコレクション';
   list.className = `games games--${viewMode}`;
   document.querySelector('#view-list').setAttribute('aria-pressed', String(viewMode === 'list'));
   document.querySelector('#view-cards').setAttribute('aria-pressed', String(viewMode === 'cards'));
   list.replaceChildren();
-  document.querySelector('#count').textContent = `${visible.length} / ${games.length} 件`;
+  const visibleCounts = BoardGameCatalog.countGameTypes(visible);
+  const totalCounts = BoardGameCatalog.countGameTypes(games);
+  document.querySelector('#count').textContent = activeScreen === 'home' ?
+    `基本ゲーム ${totalCounts.base}件 / 拡張セット ${totalCounts.expansion}件` :
+    `基本 ${visibleCounts.base}件 / 拡張 ${visibleCounts.expansion}件`;
   document.querySelector('#empty').hidden = loadFailed || visible.length > 0;
   document.querySelector('#empty').textContent = activeScreen === 'favorites' ?
     'お気に入りはまだありません。ゲーム詳細のハートを押して登録できます。' :
@@ -1038,7 +1450,9 @@ function render() {
       activeScreen === 'search' ? 'ゲームが見つかりません。検索条件を変えてみましょう。' :
         'まだゲームが登録されていません。「登録」からゲームを追加できます。';
   for (const game of visible) {
-    const card = element('article', 'card', '');
+    const isExpansion = gameTypeOf(game) === 'expansion';
+    const childCount = isExpansion ? 0 : extensionsFor(game.id).length;
+    const card = element('article', isExpansion ? 'card expansion-card' : 'card', '');
     card.setAttribute('data-game-id', game.id);
     const art = element('div', 'card-art', '⚄');
     if (attachPhoto(art, game, `${game.title}の箱の写真`)) art.removeAttribute('aria-hidden');
@@ -1051,6 +1465,7 @@ function render() {
     favorite.setAttribute('aria-label', `${game.title}をお気に入り${game.favorite === true ? 'から解除' : 'に登録'}`);
     favorite.addEventListener('click', () => toggleFavorite(game));
     if (viewMode === 'list') {
+      body.append(element('span', 'badge game-type-badge', isExpansion ? '拡張セット' : '基本ゲーム'));
       const title = element('h3', 'game-title', game.title);
       title.tabIndex = 0;
       title.setAttribute('role', 'button');
@@ -1064,6 +1479,11 @@ function render() {
       });
       body.append(title,
         element('p', 'details', `${game.minPlayers}〜${game.maxPlayers} 人　 /　 ${game.minutes} 分`));
+      if (isExpansion) {
+        body.append(element('p', 'details expansion-base-name', `基本ゲーム：${baseGameFor(game)?.title ?? '不明'}`));
+      } else {
+        body.append(element('p', 'details', `拡張：${childCount}件`));
+      }
     } else {
       const title = element('h3', 'game-title', game.title);
       title.tabIndex = 0;
@@ -1077,8 +1497,14 @@ function render() {
         }
       });
       body.append(element('span', `badge ${game.status}`, game.status === 'owned' ? '持っている' : '気になる'),
+        element('span', 'badge game-type-badge', isExpansion ? '拡張セット' : '基本ゲーム'),
         title,
         element('p', 'details', `${game.minPlayers}〜${game.maxPlayers} 人　 /　 ${game.minutes} 分`));
+      if (isExpansion) {
+        body.append(element('p', 'details expansion-base-name', `基本ゲーム：${baseGameFor(game)?.title ?? '不明'}`));
+      } else {
+        body.append(element('p', 'details', `拡張：${childCount}件`));
+      }
       const recommended = game.recommendedPlayers ?? [];
       body.append(element('p', 'details', `おすすめ人数：${recommended.length ?
         [...recommended].sort((a, b) => a - b).map(value => `${value}人`).join('・') : '未設定'}`));
@@ -1119,24 +1545,44 @@ document.querySelector('#view-list').addEventListener('click', () => changeViewM
 document.querySelector('#view-cards').addEventListener('click', () => changeViewMode('cards'));
 
 function readGame(inputForm, id, notice) {
-  const data = new FormData(inputForm);
-  const title = data.get('title').trim();
-  const minPlayers = Number(data.get('minPlayers'));
-  const maxPlayers = Number(data.get('maxPlayers'));
-  const recommendedPlayers = selectedRecommendedPlayers(inputForm);
+  const field = name => inputForm.elements.namedItem(name).value;
+  const title = field('title').trim();
+  const gameType = field('gameType') || 'base';
   if (!title) { notice.textContent = 'ゲーム名を入力してください。'; return; }
+  const base = gameType === 'expansion' ?
+    games.find(item => item.id === field('baseGameId') && gameTypeOf(item) === 'base') : null;
+  if (gameType === 'expansion' && !base) {
+    notice.textContent = '拡張セットを登録する前に、基本ゲームを先に登録して紐づけてください。';
+    return;
+  }
+  const flags = gameType === 'expansion' ? {
+    inheritPlayers: inherited(inputForm, 'inheritPlayers'),
+    inheritRecommendedPlayers: inherited(inputForm, 'inheritRecommendedPlayers'),
+    inheritMinutes: inherited(inputForm, 'inheritMinutes'),
+    inheritGenres: inherited(inputForm, 'inheritGenres')
+  } : null;
+  const minPlayers = gameType === 'expansion' && flags.inheritPlayers ?
+    base.minPlayers : Number(field('minPlayers'));
+  const maxPlayers = gameType === 'expansion' && flags.inheritPlayers ?
+    base.maxPlayers : Number(field('maxPlayers'));
+  const recommendedPlayers = gameType === 'expansion' && flags.inheritRecommendedPlayers ?
+    [...(base.recommendedPlayers ?? [])] : selectedRecommendedPlayers(inputForm);
+  const genreIds = gameType === 'expansion' && flags.inheritGenres ?
+    [...(base.genreIds ?? [])] : selectedGenreIds(inputForm);
+  const minutes = gameType === 'expansion' && flags.inheritMinutes ?
+    base.minutes : Number(field('minutes'));
   if (minPlayers > maxPlayers) { notice.textContent = '最多人数は最少人数以上にしてください。'; return; }
   const game = {
-    id,
-    title, minPlayers, maxPlayers, recommendedPlayers, genreIds: selectedGenreIds(inputForm), minutes: Number(data.get('minutes')),
-    status: data.get('status'), notes: data.get('notes').trim()
+    id, title, minPlayers, maxPlayers, recommendedPlayers, genreIds, minutes,
+    status: field('status'), notes: field('notes').trim(), gameType
   };
+  if (gameType === 'expansion') Object.assign(game, { baseGameId: base.id, ...flags });
   if (!validRecommendedPlayers(game)) {
     notice.textContent = 'おすすめ人数は対応人数の範囲内の整数を重複なく選択してください。範囲外のチェックを外すか、対応人数を修正してください。';
     return;
   }
   if (!validGame(game)) { notice.textContent = '入力内容を確認してください。'; return; }
-  try { storage.validateRelations([game], genres); }
+  try { storage.validateRelations(gameType === 'expansion' ? [base, game] : [game], genres); }
   catch { notice.textContent = 'ジャンルの選択内容を確認してください。'; return; }
   game.recommendedPlayers.sort((a, b) => a - b);
   return game;
@@ -1164,8 +1610,9 @@ editForm.addEventListener('submit', async event => {
   const imageChange = editPhotoChange;
   if (imageChange !== undefined) photoPreviewElements(true).status.textContent = 'ゲーム情報と写真を保存しています…';
   try {
-    const updated = await storage.update(game, editingGame, imageChange);
-    games = games.map(item => item.id === updated.id ? updated : item);
+    const saved = await storage.update(game, editingGame, imageChange);
+    const updated = saved.game;
+    games = saved.games;
     if (imageChange !== undefined) {
       revokePhotoUrl(updated.id);
       if (imageChange === null) photoRecords.delete(updated.id);
@@ -1179,8 +1626,8 @@ editForm.addEventListener('submit', async event => {
     renderGenres();
     setBusy(false);
     clearEdit();
-  } catch {
-    editMessage.textContent = '保存できませんでした。入力内容は保持しています。保存設定や空き容量を確認して再度保存してください。別のタブで変更・削除した場合は、キャンセルして再読み込みしてください。';
+  } catch (error) {
+    editMessage.textContent = `保存できませんでした。${error.message || ''} 入力内容は保持しています。別のタブで変更・削除した場合は、キャンセルして再読み込みしてください。`;
     if (imageChange !== undefined) photoPreviewElements(true).status.textContent = '写真を保存できませんでした。既存の写真とゲーム情報は保持しています。';
   } finally {
     setBusy(false);
@@ -1207,12 +1654,13 @@ form.addEventListener('submit', async event => {
     form.reset();
     refreshRecommendedPlayers(form, []);
     refreshGenreOptions(form, []);
+    refreshExpansionForm(form);
     message.textContent = `「${game.title}」を登録しました。`;
     clearNewPhoto();
     render();
     renderGenres();
-  } catch {
-    message.textContent = 'ゲームを保存できませんでした。ゲーム情報と写真は変更していません。保存容量やブラウザーの保存設定を確認し、入力内容を保ったまま再度お試しください。';
+  } catch (error) {
+    message.textContent = `ゲームを保存できませんでした。${error.message || ''} ゲーム情報と写真は変更していません。保存容量やブラウザーの保存設定を確認してください。`;
     if (newPhotoBlob) photoPreviewElements().status.textContent = '写真を保存できませんでした。選択した写真とゲーム情報は保持しています。';
   } finally {
     setBusy(false);
@@ -1229,6 +1677,7 @@ minutesMode.addEventListener('change', () => {
 minutesLimit.addEventListener('input', render);
 minutesCategory.addEventListener('change', render);
 favoritesOnly.addEventListener('change', render);
+document.querySelector('#search-include-expansions').addEventListener('change', render);
 function resetSearchFilters() {
   search.value = '';
   filter.value = 'all';
@@ -1239,6 +1688,7 @@ function resetSearchFilters() {
   minutesLimit.hidden = true;
   minutesCategory.value = 'all';
   favoritesOnly.checked = false;
+  document.querySelector('#search-include-expansions').checked = true;
   for (const input of searchGenres.querySelectorAll('input')) input.checked = false;
   render();
 }
@@ -1256,11 +1706,12 @@ document.querySelector('#export-backup').addEventListener('click', async () => {
     const saved = snapshot.games;
     const backup = {
       format: 'boardgame-manager-backup',
-      version: 2,
+      version: 3,
       sourceKey: storageKey,
       exportedAt: new Date().toISOString(),
       genres: snapshot.genres,
-      games: saved.map(game => ({ ...game, favorite: game.favorite ?? false,
+      games: saved.map(game => ({ ...game, gameType: game.gameType ?? 'base',
+        favorite: game.favorite ?? false,
         genreIds: [...(game.genreIds ?? [])],
         recommendedPlayers: [...(game.recommendedPlayers ?? [])].sort((a, b) => a - b) }))
     };
@@ -1299,25 +1750,29 @@ restoreInput.addEventListener('change', async () => {
   notice.textContent = 'バックアップを検証しています。';
   try {
     const backup = JSON.parse(await file.text());
-    if (!backup || backup.format !== 'boardgame-manager-backup' || ![1, 2].includes(backup.version) ||
+    if (!backup || backup.format !== 'boardgame-manager-backup' || ![1, 2, 3].includes(backup.version) ||
         backup.sourceKey !== storageKey || typeof backup.exportedAt !== 'string' ||
         !Number.isFinite(Date.parse(backup.exportedAt)) || !Array.isArray(backup.games)) {
       throw new Error('Invalid backup');
     }
-    if (backup.version === 2 && !Array.isArray(backup.genres)) throw new Error('Invalid genres');
-    const restored = parseSavedGames(JSON.stringify(backup.games));
+    if (backup.version >= 2 && !Array.isArray(backup.genres)) throw new Error('Invalid genres');
+    const restored = parseBackupGames(backup.games, backup.version, 3);
     // Validate the current storage again after the asynchronous file read.
     let current;
     try { current = await storage.snapshot(); } catch (error) { failStorage(); throw error; }
     // Legacy backups keep the current genre definitions; unknown IDs are never discarded.
     const restoredGenres = 'genres' in backup ? backup.genres : current.genres;
-    storage.validateRelations(restored, restoredGenres);
+    storage.validateRelations(restored, restoredGenres, {
+      requireExplicitTypes: backup.version === 3
+    });
     if (!confirm(`現在の${current.games.length}件のゲームを、バックアップの${restored.length}件で置き換えます。${'genres' in backup ? 'ジャンル一覧もバックアップの内容で置き換えます。' : 'ジャンル一覧は現在の内容を保持します。'}写真はJSONに含まれず、この端末の写真データは削除しません。復元後はゲームIDと名前が一致する写真だけ表示し、一致しない写真も保持します。復元しますか？`)) {
       notice.textContent = '復元をキャンセルしました。現在のデータは変更していません。';
       return;
     }
     // Games and genres commit or roll back together.
-    if (!await save(restored, restoredGenres, current.genres)) {
+    if (!await save(restored, restoredGenres, current.genres, {
+      requireExplicitTypes: backup.version === 3
+    })) {
       notice.textContent = '復元データを保存できませんでした。現在のデータは変更していません。';
       return;
     }
@@ -1424,11 +1879,19 @@ restoreZipInput.addEventListener('change', async () => {
   zipRestoreMessage.textContent = 'ZIPをストリーミングで検証しています。既存データはまだ変更していません。';
   try {
     const imported = await zipBackup.restore(file, {
-      stageImage: (fileName, image) => storage.stageZipImage(jobId, fileName, image)
+      stageImage: (fileName, image) => storage.stageZipImage(jobId, fileName, image),
+      validateData: (data, manifest) => {
+        const gamesToValidate = parseBackupGames(data.games, manifest.version, 2);
+        storage.validateRelations(gamesToValidate, data.genres, {
+          requireExplicitTypes: manifest.version === 2
+        });
+      }
     });
-    const restoredGames = parseSavedGames(JSON.stringify(imported.data.games));
+    const restoredGames = parseBackupGames(imported.data.games, imported.manifest.version, 2);
     const restoredGenres = imported.data.genres;
-    storage.validateRelations(restoredGames, restoredGenres);
+    storage.validateRelations(restoredGames, restoredGenres, {
+      requireExplicitTypes: imported.manifest.version === 2
+    });
     let current = await storage.zipSnapshot();
     let replaced;
     for (let attempt = 0; attempt < 2; attempt++) {
@@ -1447,7 +1910,8 @@ restoreZipInput.addEventListener('change', async () => {
         replaced = await storage.replaceFromZip({
           games: restoredGames,
           genres: restoredGenres,
-          photoCount: imported.manifest.photos.length
+          photoCount: imported.manifest.photos.length,
+          requireExplicitTypes: imported.manifest.version === 2
         }, jobId, current.revision);
         success = true;
         break;
@@ -1490,6 +1954,250 @@ restoreZipInput.addEventListener('change', async () => {
     restoreZipInput.value = '';
   }
 });
+
+const publicExportOpenButton = document.querySelector('#public-export-open');
+const publicExportDialog = document.querySelector('#public-export-dialog');
+const publicExportCounts = document.querySelector('#public-export-counts');
+const publicExportSize = document.querySelector('#public-export-size');
+const publicExportDetails = document.querySelector('#public-export-details');
+const publicExportGames = document.querySelector('#public-export-games');
+const publicExportConsent = document.querySelector('#public-export-consent');
+const publicExportApprove = document.querySelector('#public-export-approve');
+const publicExportSave = document.querySelector('#public-export-save');
+const publicExportCancel = document.querySelector('#public-export-cancel');
+const publicExportDialogMessage = document.querySelector('#public-export-dialog-message');
+const publicExportMessage = document.querySelector('#public-export-message');
+let publicExportPlan = null;
+let preparedPublicArchive = null;
+let publicExportPhotoUrls = [];
+let publicExportPreviewFailed = false;
+
+function formatPublicExportSize(bytes) {
+  if (bytes < 1024) return `${bytes} bytes`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function clearPublicExportPreview() {
+  for (const url of publicExportPhotoUrls) URL.revokeObjectURL(url);
+  publicExportPhotoUrls = [];
+  publicExportPlan = null;
+  preparedPublicArchive = null;
+  publicExportPreviewFailed = false;
+  publicExportGames.replaceChildren();
+  publicExportSave.hidden = true;
+  publicExportApprove.hidden = false;
+  publicExportApprove.disabled = true;
+  publicExportConsent.checked = false;
+}
+
+function renderPublicExportGames(plan) {
+  const gamesById = new Map(plan.games.map(game => [game.id, game]));
+  const genresById = new Map(plan.genres.map(genre => [genre.id, genre]));
+  const photosByGameId = new Map(plan.photos.map(photo => [photo.gameId, photo]));
+  const fragment = document.createDocumentFragment();
+  for (const game of plan.games) {
+    const item = element('article', 'public-export-game');
+    const content = document.createElement('div');
+    const title = element('h3', '', game.title);
+    const type = game.gameType === 'expansion' ? '拡張セット' : '基本ゲーム';
+    const details = [
+      type,
+      `${game.minPlayers}〜${game.maxPlayers}人`,
+      `おすすめ：${game.recommendedPlayers.length ? `${game.recommendedPlayers.join('・')}人` : '未設定'}`,
+      `${game.minutes}分`,
+      game.status === 'owned' ? '所有' : '気になる',
+      game.favorite ? 'お気に入り' : 'お気に入りではない',
+      `ジャンル：${game.genreIds.map(id => genresById.get(id)?.name ?? id).join('・') || 'なし'}`
+    ];
+    if (game.gameType === 'expansion') {
+      details.push(`基本ゲーム：${gamesById.get(game.baseGameId)?.title ?? game.baseGameId}`);
+      details.push(`引き継ぎ：${[
+        game.inheritPlayers && '人数',
+        game.inheritRecommendedPlayers && 'おすすめ人数',
+        game.inheritMinutes && '時間',
+        game.inheritGenres && 'ジャンル'
+      ].filter(Boolean).join('・') || 'なし'}`);
+    }
+    content.append(title, element('p', '', details.join(' / ')),
+      element('p', '', `メモ：${game.notes || '（なし）'}`));
+    item.append(content);
+    const photo = photosByGameId.get(game.id);
+    if (photo) {
+      const image = document.createElement('img');
+      image.alt = `${game.title}の公開予定写真`;
+      image.loading = 'lazy';
+      const photoUrl = URL.createObjectURL(photo.blob);
+      publicExportPhotoUrls.push(photoUrl);
+      image.addEventListener('error', () => {
+        publicExportPreviewFailed = true;
+        publicExportDialogMessage.textContent = '写真のプレビューを表示できません。公開内容を確認できる状態で再試行してください。';
+        publicExportConsent.checked = false;
+        publicExportApprove.disabled = true;
+      }, { once: true });
+      image.src = photoUrl;
+      item.append(image);
+    }
+    fragment.append(item);
+  }
+  publicExportGames.replaceChildren(fragment);
+}
+
+async function updatePublicExportPreview(snapshot, notice = '') {
+  clearPublicExportPreview();
+  const plan = await publicDataExport.prepare(snapshot);
+  publicExportPlan = plan;
+  const counts = plan.counts;
+  publicExportCounts.textContent =
+    `基本ゲーム ${counts.baseGames}件・拡張 ${counts.expansions}件・ジャンル ${counts.genres}件・写真 ${counts.photos}枚`;
+  publicExportSize.textContent = `推定ファイル容量：約${formatPublicExportSize(plan.estimatedBytes)}（ZIP作成後に実際の容量を表示）`;
+  publicExportDialogMessage.textContent = notice;
+  publicExportDetails.open = false;
+  publicExportApprove.hidden = false;
+  publicExportSave.hidden = true;
+  publicExportConsent.checked = false;
+  publicExportApprove.disabled = true;
+  if (!publicExportDialog.open) publicExportDialog.showModal();
+}
+
+async function readPublicExportSnapshot() {
+  try { return await storage.zipSnapshot(); }
+  catch (error) {
+    failStorage();
+    throw error;
+  }
+}
+
+function closePublicExport(messageText) {
+  if (publicExportDialog.open) publicExportDialog.close();
+  clearPublicExportPreview();
+  publicExportMessage.textContent = messageText;
+}
+
+publicExportDetails.addEventListener('toggle', () => {
+  if (publicExportDetails.open && publicExportPlan && !publicExportGames.childElementCount) {
+    try { renderPublicExportGames(publicExportPlan); }
+    catch {
+      publicExportPreviewFailed = true;
+      publicExportDialogMessage.textContent = '写真のプレビューを表示できません。内容を確認できる状態で再試行してください。';
+      publicExportConsent.checked = false;
+      publicExportApprove.disabled = true;
+    }
+  }
+});
+
+publicExportOpenButton.addEventListener('click', async () => {
+  if (busy || loadFailed) return;
+  setBusy(true);
+  publicExportMessage.textContent = '公開予定の情報と写真を読み取り、検証しています…';
+  try {
+    const snapshot = await readPublicExportSnapshot();
+    await updatePublicExportPreview(snapshot);
+    publicExportMessage.textContent = '';
+  } catch (error) {
+    publicExportMessage.textContent = zipErrorText(error,
+      '公開内容を確認できませんでした。ゲーム情報・写真・空き容量を確認してください。既存データは変更していません。');
+  } finally { setBusy(false); }
+});
+
+publicExportConsent.addEventListener('change', () => {
+  publicExportApprove.disabled = !publicExportConsent.checked || !publicExportPlan ||
+    publicExportPreviewFailed || busy;
+});
+
+publicExportApprove.addEventListener('click', async () => {
+  if (busy || loadFailed || !publicExportPlan || !publicExportConsent.checked) return;
+  const plan = publicExportPlan;
+  setBusy(true);
+  publicExportApprove.disabled = true;
+  publicExportCancel.disabled = true;
+  publicExportConsent.disabled = true;
+  publicExportDialogMessage.textContent = '内容の変更がないか確認してから、公開用ZIPを作成しています…';
+  try {
+    const current = await readPublicExportSnapshot();
+    if (current.revision !== plan.revision) {
+      await updatePublicExportPreview(current,
+        'プレビュー後にゲーム情報が変更されました。新しい内容を確認し、もう一度承認してください。');
+      return;
+    }
+    const archive = await publicDataExport.create(plan);
+    const afterCreate = await readPublicExportSnapshot();
+    if (afterCreate.revision !== plan.revision) {
+      await updatePublicExportPreview(afterCreate,
+        'ZIP作成中にゲーム情報が変更されました。新しい内容を確認し、もう一度承認してください。');
+      return;
+    }
+    preparedPublicArchive = archive;
+    publicExportApprove.hidden = true;
+    publicExportSave.hidden = false;
+    publicExportSize.textContent = `作成したZIPの容量：${formatPublicExportSize(archive.blob.size)}`;
+    publicExportDialogMessage.textContent =
+      'ZIPを作成しました。まだインターネットには公開されていません。続けて共有・保存してください。';
+  } catch (error) {
+    publicExportDialogMessage.textContent = zipErrorText(error,
+      '公開用ZIPを作成できませんでした。既存データは変更していません。写真形式・保存容量・ブラウザー設定を確認してください。');
+    publicExportApprove.disabled = !publicExportConsent.checked;
+  } finally {
+    publicExportCancel.disabled = false;
+    publicExportConsent.disabled = false;
+    setBusy(false);
+  }
+});
+
+publicExportSave.addEventListener('click', async () => {
+  if (busy || loadFailed || !preparedPublicArchive) return;
+  const archive = preparedPublicArchive;
+  let sharing;
+  try {
+    const file = new File([archive.blob], archive.fileName, { type: 'application/zip' });
+    if (typeof navigator.share === 'function' && navigator.canShare?.({ files: [file] })) {
+      sharing = navigator.share({ files: [file], title: '閲覧用の公開データ' });
+    }
+  } catch { sharing = null; }
+  setBusy(true);
+  publicExportSave.disabled = true;
+  publicExportCancel.disabled = true;
+  try {
+    if (sharing) {
+      try {
+        await sharing;
+        closePublicExport('公開用ZIPを共有シートへ渡しました。保存先を選択してください。');
+        return;
+      } catch (error) {
+        if (error?.name === 'AbortError') {
+          publicExportDialogMessage.textContent = '共有をキャンセルしました。作成済みZIPは保持しています。';
+          return;
+        }
+      }
+    }
+    const url = URL.createObjectURL(archive.blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = archive.fileName;
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+    closePublicExport('公開用ZIPの保存を開始しました。公開するには、別途公開先へアップロードしてください。');
+  } catch (error) {
+    publicExportDialogMessage.textContent = zipErrorText(error,
+      'ZIPを保存できませんでした。端末の空き容量とブラウザーの保存設定を確認してください。');
+  } finally {
+    publicExportSave.disabled = false;
+    publicExportCancel.disabled = false;
+    setBusy(false);
+  }
+});
+
+publicExportCancel.addEventListener('click', () => {
+  if (!busy) closePublicExport('公開用データの書き出しをキャンセルしました。ゲーム・写真は変更していません。');
+});
+
+publicExportDialog.addEventListener('cancel', event => {
+  if (busy) event.preventDefault();
+  else closePublicExport('公開用データの書き出しをキャンセルしました。ゲーム・写真は変更していません。');
+});
+
 setBusy(true);
 message.textContent = '保存データを読み込んでいます。';
 const ready = storage.open().then(async () => {
@@ -1510,4 +2218,9 @@ const ready = storage.open().then(async () => {
   renderGenres();
   message.textContent = [viewPreferenceNotice, photoLoadNotice, zipCleanupNotice].filter(Boolean).join(' ');
   render();
+  if (readGuideState() === null) {
+    if (storage.databaseExisted || legacyInstallMarker || games.length > 0) {
+      saveGuideState('existing-user');
+    } else openGuide();
+  }
 }).catch(failStorage).finally(() => setBusy(false));
