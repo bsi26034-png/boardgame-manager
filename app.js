@@ -1290,7 +1290,7 @@ function renderGameDetail() {
     element('span', `badge ${game.status}`, game.status === 'owned' ? '持っている' : '気になる'),
     element('span', 'badge game-type-badge', isExpansion ? '拡張セット' : '基本ゲーム'),
     element('h1', 'detail-title', game.title),
-    element('p', 'details', `${inheritedLabel('inheritPlayers', '対応人数')}：${game.minPlayers}〜${game.maxPlayers} 人`),
+    element('p', 'details', `${inheritedLabel('inheritPlayers', '対応人数')}：${formatPlayers(game)}`),
     element('p', 'details', `${inheritedLabel('inheritRecommendedPlayers', 'おすすめ人数')}：${(game.recommendedPlayers ?? []).length ?
       [...game.recommendedPlayers].sort((a, b) => a - b).map(value => `${value}人`).join('・') : '未設定'}`),
     element('p', 'details', `${inheritedLabel('inheritMinutes', 'プレイ時間')}：${game.minutes} 分`),
@@ -1477,7 +1477,7 @@ function render() {
         }
       });
       body.append(title,
-        element('p', 'details', `${game.minPlayers}〜${game.maxPlayers} 人　 /　 ${game.minutes} 分`));
+        element('p', 'details', `${formatPlayers(game)}　 /　 ${game.minutes} 分`));
       if (isExpansion) {
         body.append(element('p', 'details expansion-base-name', `基本ゲーム：${baseGameFor(game)?.title ?? '不明'}`));
       } else {
@@ -1498,7 +1498,7 @@ function render() {
       body.append(element('span', `badge ${game.status}`, game.status === 'owned' ? '持っている' : '気になる'),
         element('span', 'badge game-type-badge', isExpansion ? '拡張セット' : '基本ゲーム'),
         title,
-        element('p', 'details', `${game.minPlayers}〜${game.maxPlayers} 人　 /　 ${game.minutes} 分`));
+        element('p', 'details', `${formatPlayers(game)}　 /　 ${game.minutes} 分`));
       if (isExpansion) {
         body.append(element('p', 'details expansion-base-name', `基本ゲーム：${baseGameFor(game)?.title ?? '不明'}`));
       } else {
@@ -2002,7 +2002,7 @@ function renderPublicExportGames(plan) {
     const type = game.gameType === 'expansion' ? '拡張セット' : '基本ゲーム';
     const details = [
       type,
-      `${game.minPlayers}〜${game.maxPlayers}人`,
+      formatPlayers(game),
       `おすすめ：${game.recommendedPlayers.length ? `${game.recommendedPlayers.join('・')}人` : '未設定'}`,
       `${game.minutes}分`,
       game.status === 'owned' ? '所有' : '気になる',
