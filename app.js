@@ -709,6 +709,14 @@ async function save(nextGames, nextGenres, expectedGenres, options = {}) {
   }
 }
 
+
+function element(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  node.textContent = text;
+  return node;
+}
+
 function formatPlayers(game) {
   return game.minPlayers === game.maxPlayers
     ? `${game.minPlayers}人専用`
