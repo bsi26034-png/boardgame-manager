@@ -1,6 +1,6 @@
 const CACHE_PREFIX = 'boardgame-manager-shell-';
 // Bump the suffix when a shell file changes; waiting updates leave open pages untouched.
-const CACHE_NAME = `${CACHE_PREFIX}v11`;
+const CACHE_NAME = `${CACHE_PREFIX}v12`;
 const SHELL_FILES = [
   './',
   'index.html',
