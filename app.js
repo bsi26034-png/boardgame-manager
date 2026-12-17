@@ -7,7 +7,7 @@ const APP_INFO = Object.freeze({
   codeVersion: '2026.12.04-public-export.1',
   sourceUrl: 'https://github.com/bsi26034-png/boardgame-manager'
 });
-const EXPECTED_SHELL_CACHE = 'boardgame-manager-shell-v11';
+const EXPECTED_SHELL_CACHE = 'boardgame-manager-shell-v13';
 const APP_SHARE_URL = 'https://bsi26034-png.github.io/boardgame-manager/';
 const APP_SHARE_INTRO = 'お気に入りのボードゲームを、ひとつの棚に。ゲームのコレクションを手軽に管理できるアプリです。';
 const zipBackup = new BoardZipBackup(fflate);
