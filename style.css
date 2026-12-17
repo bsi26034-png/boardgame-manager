@@ -41,3 +41,42 @@ dialog{width:min(420px,calc(100% - 32px));max-height:calc(100% - 32px);overflow:
 .app-info-brand{display:flex;align-items:center;gap:14px;margin:14px 0 20px}.app-info-brand img{display:block;width:72px;height:72px;flex:0 0 72px;border:1px solid #e0e5db;border-radius:14px}.app-info-brand h3{margin:0 0 6px;font-size:17px}.app-info-brand p{margin:0;font-size:13px;color:#657368}.app-info-history,.app-info-licenses{padding-left:22px}.app-info-history li,.app-info-licenses li{margin:8px 0;font-size:13px;line-height:1.8;overflow-wrap:anywhere}.app-info-history li strong{display:inline-block;margin-right:4px;color:#526c43}.app-info-licenses a,.guide-disclosure a{color:#3d6542;text-decoration:underline;text-underline-offset:2px;overflow-wrap:anywhere}
 .public-export-panel>p{font-size:13px;line-height:1.8;color:#657368;overflow-wrap:anywhere}.public-export-warning{padding:10px;border-radius:8px;background:#fff6e8;color:#815b2f!important}.public-export-panel>button{width:100%;min-height:48px;margin-top:8px;padding:10px 14px;border:1px solid #526c43;border-radius:8px;background:#526c43;color:#fff;font:inherit;font-size:14px;cursor:pointer}.public-export-panel>button:disabled{cursor:wait}.public-export-panel #public-export-message{min-height:1.8em;margin:8px 0 0;color:#526c43}.public-export-dialog{width:min(760px,calc(100% - 24px));max-height:calc(100% - 24px - env(safe-area-inset-top,0px) - env(safe-area-inset-bottom,0px));padding:22px;border-radius:14px}.public-export-dialog h2{margin:6px 0 14px;font-size:22px;overflow-wrap:anywhere}.public-export-dialog>p{font-size:13px;line-height:1.8;overflow-wrap:anywhere}.public-export-summary{margin:8px 0;color:#526c43;font-weight:600}.public-export-dialog details{margin:16px 0;border-top:1px solid #e0e5db;border-bottom:1px solid #e0e5db}.public-export-dialog details>summary{min-height:48px;display:flex;align-items:center;cursor:pointer;color:#526c43;font-size:14px;font-weight:600}.public-export-games{max-height:38vh;overflow:auto;padding:0 2px 10px}.public-export-game{display:grid;grid-template-columns:minmax(0,1fr) 64px;gap:12px;padding:12px 0;border-top:1px solid #edf0e9}.public-export-game h3{margin:0 0 5px;font-size:15px;overflow-wrap:anywhere}.public-export-game p{margin:4px 0;font-size:12px;line-height:1.7;color:#657368;white-space:pre-wrap;overflow-wrap:anywhere}.public-export-game img{width:64px;height:64px;object-fit:cover;border-radius:8px;background:#e5ebdb}.public-export-consent{display:flex!important;align-items:flex-start;gap:10px;margin:14px 0!important;padding:12px;border:1px solid #dce2d7;border-radius:8px;font-size:13px!important;line-height:1.7}.public-export-consent input{width:22px;min-width:22px;height:22px;margin:0;padding:0;accent-color:#526c43}.public-export-dialog #public-export-dialog-message{min-height:1.8em;color:#526c43}.public-export-actions{display:flex;flex-wrap:wrap;gap:8px}.public-export-actions button{flex:1 1 38%;min-width:0;min-height:48px;margin:0;padding:10px;border-radius:8px;font:inherit;font-size:13px;cursor:pointer;overflow-wrap:anywhere}.public-export-actions .secondary{border:1px solid #dce2d7;background:#fff;color:#526c43}.public-export-actions button[hidden]{display:none!important}.public-export-actions button:disabled{cursor:wait}
 @media(max-width:500px){.public-export-dialog{padding:18px}.public-export-dialog h2{font-size:20px}.public-export-actions button{flex-basis:100%}.public-export-games{max-height:34vh}.public-export-game{grid-template-columns:minmax(0,1fr) 52px}.public-export-game img{width:52px;height:52px}}
+
+body .games.games--list .card-body {
+  grid-template-columns: minmax(0, 1fr) 52px 52px;
+  min-width: 0;
+  gap: 4px;
+  padding: 10px;
+}
+
+body .games.games--list .game-type-badge {
+  grid-column: 1 / -1;
+  justify-self: start;
+  margin: 0;
+}
+
+body .games.games--list .game-title {
+  grid-column: 1 / -1;
+  margin: 0;
+  padding: 4px 0;
+  font-size: 15px;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+body .games.games--list .card .details {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+
+body .games.games--list .edit {
+  grid-column: 2;
+  grid-row: auto;
+  margin: 4px 0 0;
+}
+
+body .games.games--list .delete {
+  grid-column: 3;
+  grid-row: auto;
+  margin: 4px 0 0;
+}
